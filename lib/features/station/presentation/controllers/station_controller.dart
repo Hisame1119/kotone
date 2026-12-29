@@ -198,9 +198,10 @@ class StationController extends Notifier<StationState> {
     });
     // The audio backend pauses and ducks itself; the video needs to be told.
     _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
-      if (!_owns || !state.isActive || !state.isUsingVideoBackend) return;
-      _resumeOnReturn = false;
+      if (!_owns || !state.isActive) return;
       _pauseRequests++;
+      if (!state.isUsingVideoBackend) return;
+      _resumeOnReturn = false;
       unawaited(_videoBackend.pause());
     });
     _duckingSub = _backend.audioDuckingStream.listen((ducked) {

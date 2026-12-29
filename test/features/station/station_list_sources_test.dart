@@ -279,6 +279,27 @@ void main() {
       expect(listed(), ['s1']);
     });
 
+    test('an own failure before the first visit is an answer', () async {
+      api.homeFails = true;
+      container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          authControllerProvider.overrideWith(_Auth.new),
+          ytmQuickAccessPinsProvider.overrideWith(_NoPins.new),
+        ],
+      );
+      // The home page fails and is retried before the station page opens.
+      container.listen(ytmHomeShelvesProvider, (_, _) {});
+      await _flush();
+      expect(container.read(ytmHomeShelvesProvider).retrying, isTrue);
+      api.homeGate = Completer<void>();
+      container.listen(stationCatalogProvider, (_, _) {});
+      await ensure().timeout(const Duration(milliseconds: 150));
+      await _flush();
+      expect(listed(), ['found']);
+      api.homeGate!.complete();
+    });
+
     test('a forced request does not wait for the slow home page', () async {
       final slow = api.homeGate = Completer<void>();
       container = start();

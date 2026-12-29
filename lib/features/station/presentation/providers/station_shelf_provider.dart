@@ -33,8 +33,11 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   DateTime? _refetchedAt;
   Future<void>? _inFlight;
 
-  /// The error the home page had when this account began. It stays visible while
-  /// the page of the new account loads, and is no answer for it.
+  /// The account the stations belong to.
+  (String, int)? _account;
+
+  /// The error the home page had when another account took over. It stays visible
+  /// while the page of the new account loads, and is no answer for it.
   Object? _oldHomeError;
 
   /// Ends the wait for the shown home page when the provider is rebuilt.
@@ -60,11 +63,19 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     _store = ref.watch(ytmFeedCacheStoreProvider);
     _scope = ref.watch(authControllerProvider.select((s) => s.feedCacheScope));
     // On the web another account keeps the scope.
-    ref.watch(authControllerProvider.select((s) => s.feedRevision));
+    final revision = ref.watch(
+      authControllerProvider.select((s) => s.feedRevision),
+    );
     final ready = ref.watch(authControllerProvider.select((s) => !s.isLoading));
     if (!ready) return const [];
 
-    _oldHomeError = ref.read(ytmHomeShelvesProvider).error;
+    final account = (_scope, revision);
+    if (_account != account) {
+      if (_account != null) {
+        _oldHomeError = ref.read(ytmHomeShelvesProvider).error;
+      }
+      _account = account;
+    }
     ref.listen(ytmHomeShelvesProvider, (_, home) => _onHome(home));
     ref.listen(stationAvailabilityProvider, (_, offAir) {
       _offAir = offAir;
