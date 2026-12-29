@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,14 +18,17 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
   static const Duration resultTtl = Duration(minutes: 30);
 
   /// Most stations checked in one [refresh].
-  static const int maxChecksPerRefresh = 12;
-  static const int maxConcurrentChecks = 2;
+  static const int maxChecksPerRefresh = 4;
 
   /// [refresh] gives up after this many unclear answers in a row.
   static const int maxConsecutiveUnknown = 3;
 
+  /// How long [refresh] stays quiet after the service refused a request.
+  static const Duration refusalPause = Duration(minutes: 10);
+
   final Map<String, ({bool offAir, DateTime at})> _results = {};
   CancelToken? _refreshToken;
+  DateTime? _refusedAt;
 
   /// Current time, replaceable in tests.
   DateTime Function() clock = DateTime.now;
@@ -52,13 +53,19 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
     return result;
   }
 
+  /// Notes that the service refuses requests, so that no more are added.
+  void noteRefused() {
+    _refusedAt = clock();
+    stopRefresh();
+  }
+
   /// Notes that [videoId] is playing.
   void markOnAir(String videoId) {
     _remember(videoId, YtmLiveAvailability.onAir);
     _publish();
   }
 
-  /// Checks those of [videoIds] without a recent result, in order.
+  /// Checks those of [videoIds] without a recent result, one after another.
   ///
   /// The list changes once at the end, not after every answer.
   Future<void> refresh(Iterable<String> videoIds) async {
@@ -76,37 +83,29 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
     if (!ref.mounted) return;
     if (!online) return _publish();
 
-    var next = 0;
     var unknownInARow = 0;
     final counts = {for (final v in YtmLiveAvailability.values) v: 0};
-    Future<void> worker() async {
-      while (ref.mounted &&
-          !token.isCancelled &&
-          !_shouldSaveWork &&
-          next < targets.length &&
-          unknownInARow < maxConsecutiveUnknown) {
-        final id = targets[next++];
-        final result = await _request(id, token);
-        if (!ref.mounted || token.isCancelled) return;
-        counts[result] = counts[result]! + 1;
-        unknownInARow = result == YtmLiveAvailability.unknown
-            ? unknownInARow + 1
-            : 0;
-        _remember(id, result);
+    for (final id in targets) {
+      if (token.isCancelled ||
+          _shouldSaveWork ||
+          unknownInARow >= maxConsecutiveUnknown) {
+        break;
       }
+      final result = await _request(id, token);
+      if (!ref.mounted) return;
+      counts[result] = counts[result]! + 1;
+      unknownInARow = result == YtmLiveAvailability.unknown
+          ? unknownInARow + 1
+          : 0;
+      _remember(id, result);
     }
-
-    await Future.wait([
-      for (var i = 0; i < math.min(maxConcurrentChecks, targets.length); i++)
-        worker(),
-    ]);
-    if (!ref.mounted) return;
     DeviceLog.write(
       'station',
       'availability targets=${targets.length} '
           'onAir=${counts[YtmLiveAvailability.onAir]} '
           'offAir=${counts[YtmLiveAvailability.offAir]} '
           'unknown=${counts[YtmLiveAvailability.unknown]} '
+          'refused=${counts[YtmLiveAvailability.refused]} '
           'cancelled=${token.isCancelled}',
     );
     _publish();
@@ -118,7 +117,13 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
     _refreshToken = null;
   }
 
+  bool get _isRefused {
+    final at = _refusedAt;
+    return at != null && clock().difference(at) < refusalPause;
+  }
+
   bool get _shouldSaveWork =>
+      _isRefused ||
       ref.read(effectiveLowPowerProvider) ||
       ref.read(devicePowerStateProvider).thermalLevel.isHot ||
       ref.read(playbackTargetProvider) != PlaybackTarget.phone;
@@ -143,7 +148,11 @@ class StationAvailabilityNotifier extends Notifier<Set<String>> {
   }
 
   void _remember(String videoId, YtmLiveAvailability result) {
-    if (result == YtmLiveAvailability.unknown) return;
+    if (result == YtmLiveAvailability.refused) noteRefused();
+    if (result != YtmLiveAvailability.onAir &&
+        result != YtmLiveAvailability.offAir) {
+      return;
+    }
     _results[videoId] = (
       offAir: result == YtmLiveAvailability.offAir,
       at: clock(),

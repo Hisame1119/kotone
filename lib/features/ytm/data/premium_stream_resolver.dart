@@ -38,7 +38,20 @@ abstract interface class PremiumAudioResolver {
   Future<void> warmUp();
 }
 
-class PremiumStreamResolver implements PremiumAudioResolver {
+/// Fetches a live stream as the signed-in user, for when the anonymous routes
+/// are refused.
+abstract interface class SignedInLiveResolver {
+  /// The HLS master of the broadcast [videoId], or null. No credentials are
+  /// part of the result.
+  Future<YtmStreamInfo?> resolveLiveHls(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  });
+}
+
+class PremiumStreamResolver
+    implements PremiumAudioResolver, SignedInLiveResolver {
   PremiumStreamResolver({
     required this._dio,
     required this._credentialsProvider,
@@ -265,44 +278,13 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       }
       _throwIfCancelled(cancelToken);
 
-      final payload = <String, dynamic>{
-        'context': {
-          'client': {
-            'clientName': 'WEB_REMIX',
-            'clientVersion': webRemixClientVersion,
-            'hl': 'ja',
-            'gl': 'JP',
-            'visitorData': ?visitorData,
-          },
-        },
-        'videoId': videoId,
-        'playbackContext': {
-          'contentPlaybackContext': {'signatureTimestamp': meta.sts},
-        },
-        'contentCheckOk': true,
-        'racyCheckOk': true,
-      };
-      final headers = <String, String>{
-        'Content-Type': 'application/json',
-        'X-YouTube-Client-Name': '67',
-        'X-YouTube-Client-Version': webRemixClientVersion,
-        'X-Goog-Visitor-Id': ?visitorData,
-        ...SapisidHashGenerator.buildAuthHeaders(
-          credentials: creds,
-          isWeb: false,
-        ),
-        'User-Agent': webRemixUserAgent,
-        'Origin': 'https://music.youtube.com',
-        'Referer': 'https://music.youtube.com/',
-      };
-
-      final response = await _dio.post<Map<String, dynamic>>(
-        'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
-        data: payload,
-        options: Options(headers: headers),
+      final data = await _postPlayer(
+        videoId,
+        creds: creds,
+        sts: meta.sts,
+        visitorData: visitorData,
         cancelToken: cancelToken,
       );
-      final data = response.data;
       if (data == null) return (stream: null, decipherFailed: false);
 
       final playability = data['playabilityStatus'];
@@ -478,6 +460,135 @@ class PremiumStreamResolver implements PremiumAudioResolver {
       return (stream: null, decipherFailed: false);
     }
   }
+
+  Future<Map<String, dynamic>?> _postPlayer(
+    String videoId, {
+    required YtmAuthCredentials creds,
+    required int sts,
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      'https://music.youtube.com/youtubei/v1/player?prettyPrint=false',
+      data: <String, dynamic>{
+        'context': {
+          'client': {
+            'clientName': 'WEB_REMIX',
+            'clientVersion': webRemixClientVersion,
+            'hl': 'ja',
+            'gl': 'JP',
+            'visitorData': ?visitorData,
+          },
+        },
+        'videoId': videoId,
+        'playbackContext': {
+          'contentPlaybackContext': {'signatureTimestamp': sts},
+        },
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      },
+      options: Options(
+        headers: <String, String>{
+          'Content-Type': 'application/json',
+          'X-YouTube-Client-Name': '67',
+          'X-YouTube-Client-Version': webRemixClientVersion,
+          'X-Goog-Visitor-Id': ?visitorData,
+          ...SapisidHashGenerator.buildAuthHeaders(
+            credentials: creds,
+            isWeb: false,
+          ),
+          'User-Agent': webRemixUserAgent,
+          'Origin': 'https://music.youtube.com',
+          'Referer': 'https://music.youtube.com/',
+        },
+      ),
+      cancelToken: cancelToken,
+    );
+    return response.data;
+  }
+
+  /// Runs beside the song queue and leaves its failure count alone, so that a
+  /// station can neither delay nor pause the high-quality audio of songs.
+  @override
+  Future<YtmStreamInfo?> resolveLiveHls(
+    String videoId, {
+    String? visitorData,
+    CancelToken? cancelToken,
+  }) async {
+    final creds = _credentialsProvider?.call();
+    if (creds == null ||
+        !creds.isValid ||
+        creds.isServerManaged ||
+        _isAuthDisabled(creds)) {
+      return null;
+    }
+    try {
+      final meta = await _ensurePlayerMeta(cancelToken: cancelToken);
+      if (meta == null) return null;
+      _throwIfCancelled(cancelToken);
+      final data = await _postPlayer(
+        videoId,
+        creds: creds,
+        sts: meta.sts,
+        visitorData: visitorData,
+        cancelToken: cancelToken,
+      );
+      final playability = data?['playabilityStatus'];
+      final status = playability is Map ? playability['status'] : null;
+      final details = data?['videoDetails'];
+      final live = details is Map && details['isLive'] == true;
+      final streaming = data?['streamingData'];
+      final master = streaming is Map ? streaming['hlsManifestUrl'] : null;
+      _log('live playability=$status live=$live hls=${master is String}');
+      if (status != 'OK' || !live || master is! String || master.isEmpty) {
+        return null;
+      }
+
+      // The segments answer 403 unless the `n` in the path is solved. The
+      // playlists repeat the one of the master.
+      final nChallenge = _hlsN.firstMatch(master)?.group(1);
+      var url = master;
+      if (nChallenge != null) {
+        await _ensureDeciphererPrepared(meta);
+        _throwIfCancelled(cancelToken);
+        final solved = await _decipherer.decipher(
+          playerId: meta.playerId,
+          playerJs: meta.playerJs,
+          sigChallenge: '',
+          nChallenge: nChallenge,
+        );
+        if (solved == null ||
+            !isPlausibleN(n: solved.n, nChallenge: nChallenge)) {
+          _log('live n decipher failed');
+          return null;
+        }
+        url = master.replaceFirst(
+          '/n/$nChallenge',
+          '/n/${Uri.encodeComponent(solved.n)}',
+        );
+      }
+      return YtmStreamInfo(
+        videoId: videoId,
+        url: url,
+        mimeType: 'application/vnd.apple.mpegurl',
+        bitrate: 0,
+        hlsUrl: url,
+        expiresAt: YtmInnerTubeParser.parseStreamExpiry(url),
+        isHls: true,
+        isLive: true,
+        headers: const {'User-Agent': webRemixUserAgent},
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      _log('live request failed status=${e.response?.statusCode}');
+      return null;
+    } catch (e) {
+      _log('live failed error=${e.runtimeType}');
+      return null;
+    }
+  }
+
+  static final RegExp _hlsN = RegExp('/n/([^/]+)');
 
   /// プラットフォーム別に Premium フォーマットを選ぶ。
   ///

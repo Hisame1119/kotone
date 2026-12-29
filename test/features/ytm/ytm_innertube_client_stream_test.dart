@@ -328,7 +328,7 @@ void main() {
       expect(recording, YtmLiveAvailability.offAir);
     });
 
-    test('any unclear answer makes it unknown', () async {
+    test('any unclear answer settles it', () async {
       for (final unclear in <Object>[
         _statusResponse('LOGIN_REQUIRED'),
         _statusResponse('SOMETHING_NEW'),
@@ -345,7 +345,11 @@ void main() {
           });
           expect(
             result,
-            YtmLiveAvailability.unknown,
+            unclear is Map &&
+                    (unclear['playabilityStatus'] as Map?)?['status'] ==
+                        'LOGIN_REQUIRED'
+                ? YtmLiveAvailability.refused
+                : YtmLiveAvailability.unknown,
             reason: '$position $unclear',
           );
           // The routes after it are left alone.

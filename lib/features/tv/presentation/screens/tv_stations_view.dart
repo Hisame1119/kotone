@@ -8,6 +8,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../station/presentation/controllers/station_controller.dart';
 import '../../../station/presentation/providers/station_availability_provider.dart';
 import '../../../station/presentation/providers/station_catalog_providers.dart';
+import '../../../station/presentation/providers/station_shelf_provider.dart';
 import '../../../station/presentation/widgets/station_live_badge.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
@@ -39,6 +40,7 @@ class _TvStationsViewState extends ConsumerState<TvStationsView> {
       unawaited(
         ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
       );
+      unawaited(ref.read(stationShelfProvider.notifier).ensureFetched());
       unawaited(refreshStationAvailability(ref));
     });
   }

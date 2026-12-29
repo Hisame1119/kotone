@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
+import '../../../ytm/data/ytm_innertube_client.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/station_history_store.dart';
 import 'station_availability_provider.dart';
+import 'station_shelf_provider.dart';
 
-/// ステーションページの一覧を、固定 → ホーム → 履歴 → 検索の順に、
+/// ステーションページの一覧を、固定 → ホーム（覚えた棚の局を含む）→ 履歴 → 検索の順に、
 /// videoId で重複を除いて組み立てる。ステーション以外は含めない。
 List<YtmTrack> buildStationCatalog({
   List<YtmTrack> pinned = const [],
@@ -88,8 +91,9 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
   /// 再試行できず一覧が痩せたままになる（#112 候補4）ため短くする。
   static const Duration emptyCacheTtl = Duration(minutes: 10);
 
-  /// 検索語（クエリは表示言語にかかわらず固定）。
-  static const List<String> queries = ['ステーション', 'Station'];
+  /// 検索語（クエリは表示言語にかかわらず固定）。英語の「Station」は、なじみの
+  /// ない局ばかりになるので使わない（#295）。
+  static const List<String> queries = ['ステーション'];
 
   DateTime? _retryAfter;
   DateTime? _foundAt;
@@ -118,11 +122,16 @@ class StationSearchDiscoveryNotifier extends Notifier<List<YtmTrack>> {
 
   Future<void> _fetch() async {
     final api = ref.read(ytmInnerTubeClientProvider);
+    // Without the account, so that a signed-in user gets the same stations.
+    // The web proxy cannot leave the account out.
+    final search = !isWebRuntime && api is YtmSignedOutSearchApi
+        ? (api as YtmSignedOutSearchApi).searchSignedOut
+        : api.search;
     final found = <YtmTrack>[];
     var anySucceeded = false;
     for (var i = 0; i < queries.length; i++) {
       try {
-        final results = await api.search(
+        final results = await search(
           queries[i],
           // The unfiltered response only yields its top result.
           filter: YtmSearchFilter.videos,
@@ -212,11 +221,12 @@ final stationUnfilteredCatalogProvider = Provider<List<YtmTrack>>((ref) {
   final shelves = ref.watch(ytmHomeShelvesProvider).value ?? const [];
   final homeItems = [for (final shelf in shelves) ...shelf.items];
   final pinned = ref.watch(stationPinnedProvider);
+  final shelf = ref.watch(stationShelfProvider);
   final history = ref.watch(stationHistoryProvider);
   final search = ref.watch(stationSearchDiscoveryProvider);
   final catalog = buildStationCatalog(
     pinned: pinned,
-    home: homeItems,
+    home: [...homeItems, ...shelf],
     history: history,
     search: search,
   );
@@ -232,6 +242,7 @@ final stationUnfilteredCatalogProvider = Provider<List<YtmTrack>>((ref) {
       'homeShelves=${shelves.length} '
       'homeLive=${homeItems.where((t) => t.liveKind == YtmLiveKind.live).length} '
       'homeStationNoId=${homeItems.where((t) => t.isStation && t.videoId.isEmpty).length} '
+      'shelf=${shelf.length} '
       'history=${history.length}/${stationsIn(history)} '
       'search=${search.length}/${stationsIn(search)}';
   if (summary != _lastCatalogLogSummary) {

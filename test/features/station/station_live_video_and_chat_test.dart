@@ -107,6 +107,8 @@ class _FakeStationLiveApi
         YtmLiveChatApi {
   bool returnLiveVideo = true;
   final Set<String> offAir = {};
+  final Set<String> refused = {};
+  final List<String> availabilityChecks = [];
   Duration liveVideoDelay = Duration.zero;
   Duration liveAudioDelay = Duration.zero;
   final List<String> liveVideoCalls = [];
@@ -124,9 +126,12 @@ class _FakeStationLiveApi
   Future<YtmLiveAvailability> checkLiveAvailability(
     String videoId, {
     CancelToken? cancelToken,
-  }) async => offAir.contains(videoId)
-      ? YtmLiveAvailability.offAir
-      : YtmLiveAvailability.onAir;
+  }) async {
+    availabilityChecks.add(videoId);
+    return offAir.contains(videoId)
+        ? YtmLiveAvailability.offAir
+        : YtmLiveAvailability.onAir;
+  }
 
   @override
   Future<YtmStreamInfo?> resolveLiveVideoStream(
@@ -143,6 +148,7 @@ class _FakeStationLiveApi
         type: DioExceptionType.cancel,
       );
     }
+    if (refused.contains(videoId)) throw const YtmLiveRefusedException();
     if (!returnLiveVideo || offAir.contains(videoId)) return null;
     return YtmStreamInfo(
       videoId: videoId,
@@ -3630,6 +3636,54 @@ void main() {
       expect(stateOf(h).loadedVideoId, _station1.videoId);
       expectShown(tester, _station1);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('#104: a refused station asks twice and nothing else', (
+      tester,
+    ) async {
+      final api = _FakeStationLiveApi()..refused.add(_station1.videoId);
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2],
+        customApi: api,
+      );
+      await tester.pump(StationController.resolveRetryDelay);
+      await _pumpFrames(tester, count: 60);
+      expect(stateOf(h).status, StationPlaybackStatus.error);
+      expect(api.liveVideoCalls, [_station1.videoId, _station1.videoId]);
+      expect(api.liveAudioCalls, isEmpty);
+      expect(api.availabilityChecks, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('#295: the list is checked once, after playback started', (
+      tester,
+    ) async {
+      final api = _FakeStationLiveApi()
+        ..liveVideoDelay = const Duration(seconds: 3);
+      final h = await _pumpStationScreen(
+        tester,
+        size: phone,
+        catalog: const [_station1, _station2, _station3],
+        customApi: api,
+      );
+      expect(stateOf(h).status, StationPlaybackStatus.loading);
+      expect(api.availabilityChecks, isEmpty);
+
+      await tester.pump(const Duration(seconds: 3));
+      await _pumpFrames(tester, count: 60);
+      expect(stateOf(h).status, StationPlaybackStatus.playing);
+      final checks = api.availabilityChecks.length;
+      expect(checks, greaterThan(0));
+      expect(api.availabilityChecks, isNot(contains(_station1.videoId)));
+
+      api.liveVideoDelay = Duration.zero;
+      await swipeUp(tester);
+      await _pumpFrames(tester, count: 60);
+      expect(stateOf(h).loadedVideoId, _station2.videoId);
+      expect(api.availabilityChecks, hasLength(checks));
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('#295: a station opened by name says it is off the air', (

@@ -8,9 +8,13 @@ enum YtmLiveAvailability {
   /// Every route said there is no live stream to play.
   offAir,
 
-  /// No definite answer: refused as a bot, rate limited, network error, and so
-  /// on. Never a reason to hide a stream.
+  /// No definite answer: rate limited, network error, and so on. Never a
+  /// reason to hide a stream.
   unknown,
+
+  /// The service refuses requests for now (`LOGIN_REQUIRED`). No answer either,
+  /// and asking again soon is pointless.
+  refused,
 }
 
 /// Tells an ended broadcast from a temporary failure.
