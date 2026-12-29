@@ -60,6 +60,11 @@ abstract class VideoPlaybackBackend {
     bool isLive = false,
   });
 
+  /// Changes with every [setVideoSource] and [stop], right when it is called.
+  /// Whoever awaits a load sees by it whether the player still is about that
+  /// load. A late [stop] would otherwise cancel the load of someone else.
+  int get loadId;
+
   /// Whether the player pauses, ducks and resumes for other apps by itself
   /// (Android). A pause it makes in the background then means another app took
   /// over the sound, so the app must not take it back on return.
