@@ -368,6 +368,7 @@
   "menuLyricsSettings": "إعدادات كلمات الأغنية",
   "menuSleepTimerOff": "إيقاف",
   "menuSleepTimerEndOfTrack": "عند انتهاء هذه الأغنية",
+  "sleepTimerCancelledByTrackChange": "تم إيقاف مؤقّت النوم بسبب الانتقال إلى أغنية أخرى",
   "menuCreditsUnavailable": "تعذّر استرداد الاعتمادات",
   "menuCreditsLoading": "جارٍ تحميل الاعتمادات",
   "menuPinSyncFailed": "تعذّرت مزامنة تثبيت الوصول السريع",

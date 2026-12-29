@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Pengaturan lirik",
   "menuSleepTimerOff": "Nonaktif",
   "menuSleepTimerEndOfTrack": "Di akhir lagu ini",
+  "sleepTimerCancelledByTrackChange": "Timer tidur dimatikan karena Anda berganti lagu",
   "menuCreditsUnavailable": "Kredit tidak dapat diambil",
   "menuCreditsLoading": "Memuat kredit",
   "menuPinSyncFailed": "Tidak dapat menyinkronkan sematan akses cepat",

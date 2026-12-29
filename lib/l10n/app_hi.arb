@@ -368,6 +368,7 @@
   "menuLyricsSettings": "बोल की सेटिंग्स",
   "menuSleepTimerOff": "बंद करें",
   "menuSleepTimerEndOfTrack": "इस गाने के अंत पर",
+  "sleepTimerCancelledByTrackChange": "गाना बदलने की वजह से स्लीप टाइमर बंद हो गया",
   "menuCreditsUnavailable": "क्रेडिट लाए नहीं जा सके",
   "menuCreditsLoading": "क्रेडिट लाए जा रहे हैं",
   "menuPinSyncFailed": "त्वरित एक्सेस पिन सिंक नहीं हो सका",

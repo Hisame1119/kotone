@@ -368,6 +368,7 @@
   "menuLyricsSettings": "가사 설정",
   "menuSleepTimerOff": "끄기",
   "menuSleepTimerEndOfTrack": "이 곡이 끝날 때",
+  "sleepTimerCancelledByTrackChange": "곡을 이동하여 취침 타이머를 해제했습니다",
   "menuCreditsUnavailable": "크레딧 정보를 가져올 수 없었어요",
   "menuCreditsLoading": "크레딧 가져오는 중",
   "menuPinSyncFailed": "빠른 액세스 고정 동기화에 실패했어요",

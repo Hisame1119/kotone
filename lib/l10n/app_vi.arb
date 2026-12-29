@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Cài đặt lời bài hát",
   "menuSleepTimerOff": "Tắt",
   "menuSleepTimerEndOfTrack": "Khi bài hát này kết thúc",
+  "sleepTimerCancelledByTrackChange": "Đã tắt hẹn giờ tắt nhạc vì bạn đã chuyển bài hát",
   "menuCreditsUnavailable": "Không thể lấy ghi công",
   "menuCreditsLoading": "Đang tải ghi công",
   "menuPinSyncFailed": "Không thể đồng bộ ghim truy cập nhanh",

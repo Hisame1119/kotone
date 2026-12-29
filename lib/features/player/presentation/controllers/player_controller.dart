@@ -708,6 +708,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Timer? _playbackStartWatchdog;
   Timer? _sleepTimer;
 
+  /// Counts the times the sleep timer ran out. A start notes it on entry and
+  /// loads without playing when it changed while waiting (#308).
+  int _sleepExpirySerial = 0;
+
   /// Forces the startup latency log when the position never advances
   /// (#263): a stuck start is exactly when the log is wanted, with
   /// `firstAudioPositionMs=-1` marking that no audio was observed.
@@ -876,6 +880,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ref.listen(playbackOwnerProvider, (_, next) {
       _syncRemotePlayRouting();
       if (next == PlaybackOwner.station) {
+        _cancelTrackEndSleepTimerForMove();
         _cancelPrefetch('station');
       }
     });
@@ -1720,10 +1725,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// ステーションが使った再生エンジンを曲へ戻した後、曲の音源を決め直して
   /// 保存位置から再生する。
-  Future<void> _reloadAfterStation() async {
+  Future<void> _reloadAfterStation({int? expirySerial}) async {
     final track = state.canonicalCurrentTrack ?? state.currentTrack;
     if (track == null || _reloadingAfterStation) return;
     _reloadingAfterStation = true;
+    final sleepSerial = expirySerial ?? _sleepExpirySerial;
     try {
       final taken = await ref
           .read(playbackOwnerProvider.notifier)
@@ -1735,7 +1741,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _activeCancelToken = cancelToken;
       _streamRecoveryAttempts = 0;
       _suppressBackendEvents = true;
-      _awaitingInitialPlayback = true;
+      _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
       state = state.copyWith(
         status: PlayerPlaybackStatus.loading,
         isLoadingStream: true,
@@ -1749,7 +1755,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
         fallbackStreamUrl: _activeFallbackUrl,
         cancelToken: cancelToken,
         initialPositionMs: _stationResumePositionMs,
+        sleepSerial: sleepSerial,
       );
+      // Also when the sleep timer ran out meanwhile: the video loads paused, so
+      // that the next play goes on with it instead of the audio only.
       if (ref.mounted &&
           generation == _playbackGeneration &&
           !_casting &&
@@ -1777,6 +1786,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required void Function() select,
     required bool resume,
   }) async {
+    final sleepSerial = _sleepExpirySerial;
     if (_stationOwnsBackend) {
       // Complete station backend release and ownership handoff before
       // touching any shared backend or switching the routing target.
@@ -1810,7 +1820,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     if (!ref.mounted) return;
     _syncRemotePlayRouting();
-    if (resume && state.currentTrack != null) await _reloadAfterStation();
+    if (resume && state.currentTrack != null) {
+      await _reloadAfterStation(expirySerial: sleepSerial);
+    }
   }
 
   /// TV へ先に渡す曲。並びは曲が終わった時の進み方と同じ規則で決める。
@@ -2189,6 +2201,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// tracks are recomputed from the latest state right before committing, so
   /// queue/index/autoplay updates happen atomically after the offline record
   /// lookup completes.
+  ///
+  /// [automatic] marks a change the user did not ask for, such as the end of
+  /// the previous song.
   Future<void> _playTrack(
     YtmTrack track, {
     int startPositionMs = 0,
@@ -2198,10 +2213,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool fetchWatchNextContext = true,
     bool routeLiveToStation = true,
     List<YtmTrack>? autoplayPromoteTracks,
+    bool automatic = false,
   }) async {
     if (!track.isPlayable && overrideStreamUrl == null) {
       return;
     }
+    final sleepSerial = _sleepExpirySerial;
     // 画面から選ばれたライブ配信（ステーション・配信中ライブ）は、曲の
     // 状態・キューに触れずにステーション専用プレイヤーへ渡す。キュー内の
     // 遷移（次へ・前へ・自動再生）では渡さず、現行どおり扱う。
@@ -2289,7 +2306,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _videoRecovery = null;
     _suppressBackendEvents = true;
-    _awaitingInitialPlayback = true;
+    _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
     _confirmedDuration =
         startResolved ??
         resolveDuration(entryDurationSeconds: track.durationSeconds);
@@ -2418,6 +2435,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _pairingCompleter = null;
     }
 
+    final previousId = state.currentTrack?.videoId;
+    if (!automatic &&
+        previousId != null &&
+        previousId != track.videoId &&
+        state.canonicalCurrentTrack?.videoId != track.videoId) {
+      _cancelTrackEndSleepTimerForMove();
+    }
+
     _resetLikeCountState();
     state = state.copyWith(
       queue: nextQueue,
@@ -2468,6 +2493,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         knownRecord: knownRecord,
         recordChecked: recordChecked,
         initialPositionMs: startMs,
+        sleepSerial: sleepSerial,
       ),
       _loadLyricsForTrack(
         generation: generation,
@@ -2499,6 +2525,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// ローカルバンドル済みデモ楽曲を全画面プレイヤーで再生する。
   Future<void> playLocalDemo(LoadedLocalDemo demo) async {
+    final sleepSerial = _sleepExpirySerial;
     if (!await _takeBackendFromStation()) return;
     final track = YtmTrack(
       videoId: demo.manifest.videoId,
@@ -2532,7 +2559,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _streamRecoveryAttempts = 0;
     _videoRecovery = null;
     _suppressBackendEvents = true;
-    _awaitingInitialPlayback = true;
+    _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
     _expectedDurationMs = 0;
     _confirmedDuration = const ResolvedDuration.none();
     _lastUserSeekAt = null;
@@ -2565,6 +2592,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _hasMutatedRecent = true;
     final localRecent = _prependRecentTrack(track);
     final initialOutcome = _resolveOutcomeTranslations(localOutcome);
+
+    final previousId = state.currentTrack?.videoId;
+    if (previousId != null && previousId != track.videoId) {
+      _cancelTrackEndSleepTimerForMove();
+    }
 
     _resetLikeCountState();
     state = state.copyWith(
@@ -2609,6 +2641,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       overrideStreamUrl: demo.manifest.audioPath,
       fallbackStreamUrl: demo.manifest.fallbackAudioPath,
       cancelToken: _activeCancelToken!,
+      sleepSerial: sleepSerial,
     );
   }
 
@@ -2752,8 +2785,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// キュー内のインデックスを指定して再生する。
   Future<void> playQueueIndex(int index) async {
     if (index < 0 || index >= state.queue.length) return;
-    // キュー内の曲を手で選ぶのも手動スキップとして扱う。
-    clearSleepTimer();
     _lastPlayPressAt = monotonicNow();
     final target = state.queue[index];
     await playTrack(
@@ -2984,8 +3015,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> skipToNext({bool fromCompletion = false}) async {
-    if (!fromCompletion) clearSleepTimer();
     if (state.queue.isEmpty) return;
+    final sleepSerial = _sleepExpirySerial;
 
     if (fromCompletion && state.repeatMode == PlayerRepeatMode.one) {
       // seekToMs が終了処理済み世代を戻すため、直後に届く完了イベント／
@@ -2994,6 +3025,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _awaitingInitialPlayback = true;
       _restartHistoryForReplay();
       await seekToMs(0, userSeek: false);
+      if (!ref.mounted) return;
+      if (sleepSerial != _sleepExpirySerial) {
+        _awaitingInitialPlayback = false;
+        return;
+      }
       await _playActiveBackend();
       if (ref.mounted && state.status == PlayerPlaybackStatus.playing) {
         _startEndWatch();
@@ -3010,13 +3046,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
         await _autoplayInFlight;
       }
       if (!ref.mounted || generation != _playbackGeneration) return;
+      // The sleep timer ran out while waiting: stay here, paused.
+      if (sleepSerial != _sleepExpirySerial) {
+        _awaitingInitialPlayback = false;
+        return;
+      }
       // 待つ間に同じ曲を最初から再生し直していたら移らない。プレイヤーの
       // 状態は終了後も曲の長さの通知などで変わるため、利用者の操作で見る。
       if (fromCompletion && userActionMark != _userPlaybackActionSerial) {
         return;
       }
       if (state.autoplayTracks.isNotEmpty && _autoplayEligible()) {
-        await playAutoplayIndex(0, fromCompletion: true);
+        await _playAutoplayIndex(0, automatic: fromCompletion);
         return;
       }
     }
@@ -3036,11 +3077,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
-    await playTrack(
+    await _playTrack(
       state.queue[nextIndex],
       queue: state.queue,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
+      automatic: fromCompletion,
     );
   }
 
@@ -3054,24 +3096,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _autoplayEligible());
 
   /// 自動再生の [index] 番目までをキューの末尾へ移し、その曲を再生する。
-  Future<void> playAutoplayIndex(
-    int index, {
-    bool fromCompletion = false,
-  }) async {
+  Future<void> playAutoplayIndex(int index) async {
+    if (index < 0 || index >= state.autoplayTracks.length) return;
+    _lastPlayPressAt = monotonicNow();
+    await _playAutoplayIndex(index, automatic: false);
+  }
+
+  Future<void> _playAutoplayIndex(int index, {required bool automatic}) async {
     final auto = state.autoplayTracks;
     if (index < 0 || index >= auto.length) return;
-    // 自動再生の曲を手で選ぶのも手動スキップ。曲終了からの自動遷移では
-    // 時間指定のスリープタイマーを残す。
-    if (!fromCompletion) {
-      clearSleepTimer();
-      _lastPlayPressAt = monotonicNow();
-    }
     final promoteTracks = auto.sublist(0, index + 1);
     await _playTrack(
       promoteTracks.last,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
       autoplayPromoteTracks: promoteTracks,
+      automatic: automatic,
     );
   }
 
@@ -3203,7 +3243,6 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> skipToPrevious() async {
-    clearSleepTimer();
     if (state.queue.isEmpty) return;
 
     final currentPos = _currentPositionForSkipMs();
@@ -3286,7 +3325,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   /// スリープタイマーを時間指定で設定する（再選択で上書き）。
-  /// 発火時は一時停止し、キューや再生位置は保持する。
+  /// 発火時は曲・ステーションのどちらでも止め、キューや再生位置は保持する。
+  /// 曲送りやステーションへの移動では消えない（#308）。
   void setSleepTimer(Duration duration) {
     _sleepTimer?.cancel();
     final endsAt = clock().add(duration);
@@ -3296,11 +3336,17 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
     _sleepTimer = Timer(duration, () {
       if (!ref.mounted) return;
+      _sleepExpirySerial++;
       clearSleepTimer();
+      // Also when the song owns the engine: a station may be about to take it.
+      unawaited(ref.read(playbackOwnerProvider.notifier).pauseStation());
       _backend.cancelPendingInterruptionResume();
       _blockBackgroundVideoResume(
         _BackgroundVideoResumeBlockReason.sleepTimerPaused,
       );
+      // The station stops the shared engine by itself.
+      if (_stationOwnsBackend) return;
+      _awaitingInitialPlayback = false;
       unawaited(_pauseActiveBackend());
       state = state.copyWith(status: PlayerPlaybackStatus.paused);
     });
@@ -3313,6 +3359,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
     state = state.copyWith(
       clearSleepTimerEndsAt: true,
       sleepTimerAtTrackEnd: true,
+    );
+  }
+
+  /// Time left on the timed sleep timer, or null when none is set.
+  Duration? get sleepTimerRemaining {
+    final left = state.sleepTimerEndsAt?.difference(clock());
+    return left == null || !left.isNegative ? left : Duration.zero;
+  }
+
+  /// The user moved to another song or station, so the end of the song that
+  /// "at end of this track" waited for never comes. Tells them (#308).
+  void _cancelTrackEndSleepTimerForMove() {
+    if (!state.sleepTimerAtTrackEnd) return;
+    clearSleepTimer();
+    state = state.copyWith(
+      sleepTimerCancelNotice: state.sleepTimerCancelNotice + 1,
     );
   }
 
@@ -3330,7 +3392,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// 次に再生する内容と現在再生中のすべてをクリアする（キューを閉じる）。
   Future<void> clearQueueAndStop() async {
     _cancelStartupLogFallback();
-    clearSleepTimer();
+    // A timed timer still has a station to stop.
+    if (!_stationOwnsBackend || state.sleepTimerAtTrackEnd) clearSleepTimer();
     _stopEndWatch();
     _endHistorySession();
     _playbackGeneration++;
@@ -4019,7 +4082,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     bool recordChecked = false,
     int initialPositionMs = 0,
     bool autoPlay = true,
+    int? sleepSerial,
   }) async {
+    final expirySerial = sleepSerial ?? _sleepExpirySerial;
+    bool mayPlay() => autoPlay && expirySerial == _sleepExpirySerial;
     _cancelAcquisition();
     _audioTrack = track;
     try {
@@ -4088,7 +4154,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
               generation: generation,
               track: track,
               positionMs: initialPositionMs,
-              autoPlay: autoPlay,
+              autoPlay: mayPlay(),
               anonymousOnly: false,
               resuming: false,
             ),
@@ -4105,14 +4171,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
           state.isUsingVideoBackend) {
         return;
       }
-      _awaitingInitialPlayback = autoPlay;
+      _awaitingInitialPlayback = mayPlay();
       await _backend.setVolume(state.volume);
+      final startsPlaying = mayPlay();
+      _awaitingInitialPlayback = startsPlaying;
       final setSourceStart = monotonicNow();
       _directLoadGeneration = generation;
       _completedDuringDirectLoad = false;
       _eagerPlayingSurfacedGeneration = -1;
       _suppressedPlayingState = null;
-      _directLoadAutoPlay = autoPlay;
+      _directLoadAutoPlay = startsPlaying;
       _directLoadPauseRequested = false;
       // Route OS play requests here while the load is in flight, so a
       // resume after a pause during the load clears the pause intent
@@ -4126,7 +4194,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         // Song-first autoplay starts as soon as the engine can play,
         // without waiting for the load to settle (#263). The play()
         // below still runs and re-asserts the intent.
-        eagerPlay: autoPlay,
+        eagerPlay: startsPlaying,
       );
       final timing = _startupTiming;
       if (timing != null && timing.generation == generation) {
@@ -4168,7 +4236,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           _directLoadGeneration == generation && _directLoadPauseRequested;
       final effectiveAutoPlay = _directLoadGeneration == generation
           ? _directLoadAutoPlay
-          : autoPlay;
+          : startsPlaying;
       if (_directLoadGeneration == generation) {
         _directLoadGeneration = -1;
         _directLoadAutoPlay = false;
@@ -4244,7 +4312,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
       if (!ref.mounted || generation != _playbackGeneration) return;
       if (_isPlayingOfflineTrack && !_recoveringStream) {
         unawaited(
-          _reacquireStream(anonymousOnly: true, positionMs: initialPositionMs),
+          _reacquireStream(
+            anonymousOnly: true,
+            positionMs: initialPositionMs,
+            autoPlay: expirySerial == _sleepExpirySerial,
+          ),
         );
         return;
       }
@@ -4407,6 +4479,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     required bool anonymousOnly,
     AppMessage? engineError,
     int? positionMs,
+    bool autoPlay = true,
   }) async {
     if (!ref.mounted) return;
     final track = _audioTrack ?? state.currentTrack;
@@ -4441,7 +4514,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         generation: _playbackGeneration,
         track: track,
         positionMs: resumeMs,
-        autoPlay: true,
+        autoPlay: autoPlay,
         anonymousOnly: anonymousOnly,
         resuming: true,
       ),

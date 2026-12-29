@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Configuración de la letra",
   "menuSleepTimerOff": "Desactivar",
   "menuSleepTimerEndOfTrack": "Al final de esta canción",
+  "sleepTimerCancelledByTrackChange": "Temporizador de apagado desactivado porque cambiaste de canción",
   "menuCreditsUnavailable": "No se pudieron obtener los créditos",
   "menuCreditsLoading": "Cargando créditos",
   "menuPinSyncFailed": "No se pudo sincronizar el elemento fijado en Acceso rápido",
