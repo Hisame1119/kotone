@@ -42,6 +42,7 @@ enum _TrackMenuAction {
   toggleSavedForLater,
   addToPlaylist,
   removeFromPlaylist,
+  removeFromQueue,
   removeFromHistory,
   notInterested,
   startMix,
@@ -56,6 +57,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
     this.queueContext,
     this.onTap,
     this.trailingWidget,
+    this.trailingAccessory,
     this.trailingIsInteractive = true,
     this.openPlayerOnPlay = true,
     this.contentPadding = const EdgeInsets.symmetric(
@@ -63,6 +65,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
       vertical: 6,
     ),
     this.onRemoveFromPlaylist,
+    this.onRemoveFromQueue,
     this.dimmed = false,
     this.openMenuOnLongPress = true,
     this.playEpisodesDirectly = false,
@@ -72,6 +75,10 @@ class YtmTrackTile extends ConsumerStatefulWidget {
   final List<YtmTrack>? queueContext;
   final VoidCallback? onTap;
   final Widget? trailingWidget;
+
+  /// Optional widget placed after the default three-dot menu button (e.g. a
+  /// drag handle). Ignored when [trailingWidget] is provided or on Google TV.
+  final Widget? trailingAccessory;
 
   /// Whether [trailingWidget] contains a focusable control (e.g. an Add
   /// [IconButton]). When `true` (default), Google TV renders it as a focusable
@@ -83,6 +90,9 @@ class YtmTrackTile extends ConsumerStatefulWidget {
 
   /// 自分のプレイリスト画面で「プレイリストから削除」を出す時の処理。
   final VoidCallback? onRemoveFromPlaylist;
+
+  /// Callback for "Remove from queue" in the song menu when shown in the queue.
+  final VoidCallback? onRemoveFromQueue;
 
   /// まだ保存していない曲を灰色（不透明度 40%）で出す。
   final bool dimmed;
@@ -156,6 +166,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
               ref,
               track,
               onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
+              onRemoveFromQueue: widget.onRemoveFromQueue,
             ),
           )
         : null;
@@ -171,6 +182,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
             ref,
             track,
             onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
+            onRemoveFromQueue: widget.onRemoveFromQueue,
           ),
         ),
       ),
@@ -279,9 +291,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         if (!splitTrailingForTv) ...[
           if (widget.trailingWidget != null)
             widget.trailingWidget!
-          else if (track.isPlayable)
-            buildMoreButton()
-          else if (track.isCollection)
+          else if (track.isPlayable) ...[
+            buildMoreButton(),
+            if (widget.trailingAccessory != null) widget.trailingAccessory!,
+          ] else if (track.isCollection)
             Icon(Icons.chevron_right_rounded, color: surface.fg(0.54)),
         ],
       ],
@@ -392,6 +405,7 @@ Future<void> showYtmTrackMenu(
   WidgetRef ref,
   YtmTrack track, {
   VoidCallback? onRemoveFromPlaylist,
+  VoidCallback? onRemoveFromQueue,
   YtmEpisode? episode,
   bool showGoToEpisode = true,
   String? notInterestedToken,
@@ -546,6 +560,13 @@ Future<void> showYtmTrackMenu(
           icon: Icons.playlist_remove_rounded,
           label: l10n.menuRemoveFromPlaylist,
         ),
+      if (onRemoveFromQueue != null)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_remove_from_queue'),
+          value: _TrackMenuAction.removeFromQueue,
+          icon: Icons.playlist_remove_rounded,
+          label: l10n.menuRemoveFromQueue,
+        ),
       if (historyTitle != null)
         YtmMenuSheetAction(
           key: const Key('track_menu_remove_from_history'),
@@ -617,6 +638,8 @@ Future<void> showYtmTrackMenu(
       unawaited(showAddToPlaylistSheet(context, ref, track));
     case _TrackMenuAction.removeFromPlaylist:
       onRemoveFromPlaylist?.call();
+    case _TrackMenuAction.removeFromQueue:
+      onRemoveFromQueue?.call();
     case _TrackMenuAction.removeFromHistory:
       unawaited(
         removeYtmTrackFromHistory(

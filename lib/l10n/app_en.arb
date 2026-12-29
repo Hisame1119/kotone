@@ -343,6 +343,7 @@
   "menuAddToQueue": "Add to queue",
   "menuAddToPlaylist": "Save to playlist",
   "menuRemoveFromPlaylist": "Remove from playlist",
+  "menuRemoveFromQueue": "Remove from queue",
   "menuStartMix": "Start radio",
   "menuLike": "Like",
   "menuUnlike": "Remove like",

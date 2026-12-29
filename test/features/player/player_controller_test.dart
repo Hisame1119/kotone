@@ -1689,6 +1689,247 @@ void main() {
     },
   );
 
+  group('moveQueueItem and removeFromQueue (#321)', () {
+    const trackC = YtmTrack(
+      videoId: 'track_c',
+      title: 'Track C',
+      artist: 'Artist Gamma',
+      durationSeconds: 180,
+    );
+    const trackD = YtmTrack(
+      videoId: 'track_d',
+      title: 'Track D',
+      artist: 'Artist Delta',
+      durationSeconds: 180,
+    );
+
+    List<String> ids() => [
+      for (final t in container.read(playerControllerProvider).queue) t.videoId,
+    ];
+
+    test('moveQueueItem reorders forward/backward/current/duplicates without interrupting playback', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+      await controller.skipToNext(); // playing track_b (index 1)
+      await _flushMicrotasks();
+
+      final setsBefore = mockBackend.setSourceCallCount;
+      final playsBefore = mockBackend.playCallCount;
+      final pausesBefore = mockBackend.pauseCallCount;
+      final seeksBefore = mockBackend.seekCallCount;
+
+      // Out-of-bounds and same-index calls are no-ops.
+      controller.moveQueueItem(-1, 1);
+      controller.moveQueueItem(1, 4);
+      controller.moveQueueItem(2, 2);
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Move item before current to after current: currentIndex decrements.
+      controller.moveQueueItem(0, 2);
+      expect(ids(), ['track_b', 'track_c', 'track_a', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      // Move currently playing track forward: currentIndex follows to target.
+      controller.moveQueueItem(0, 2);
+      expect(ids(), ['track_c', 'track_a', 'track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 2);
+
+      // Move item after current to before current: currentIndex increments.
+      controller.moveQueueItem(3, 1);
+      expect(ids(), ['track_c', 'track_d', 'track_a', 'track_b']);
+      expect(container.read(playerControllerProvider).currentIndex, 3);
+
+      // Move currently playing track backward: currentIndex follows to target.
+      controller.moveQueueItem(3, 1);
+      expect(ids(), ['track_c', 'track_b', 'track_d', 'track_a']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Duplicate tracks: currentIndex is tracked by index, not videoId.
+      controller.addToQueue(fakeApi.trackB);
+      expect(ids(), ['track_c', 'track_b', 'track_d', 'track_a', 'track_b']);
+      controller.moveQueueItem(4, 0);
+      expect(ids(), ['track_b', 'track_c', 'track_b', 'track_d', 'track_a']);
+      expect(container.read(playerControllerProvider).currentIndex, 2);
+
+      // Playback engine was never touched.
+      expect(mockBackend.setSourceCallCount, setsBefore);
+      expect(mockBackend.playCallCount, playsBefore);
+      expect(mockBackend.pauseCallCount, pausesBefore);
+      expect(mockBackend.seekCallCount, seeksBefore);
+    });
+
+    test('removeFromQueue removes before/after current, ignores current/mismatch/oob, and keeps playback uninterrupted', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+      await controller.skipToNext(); // playing track_b (index 1)
+      await _flushMicrotasks();
+
+      final setsBefore = mockBackend.setSourceCallCount;
+      final playsBefore = mockBackend.playCallCount;
+
+      // Current track cannot be removed.
+      controller.removeFromQueue(1, videoId: 'track_b');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Mismatched videoId is ignored (stale menu guard).
+      controller.removeFromQueue(2, videoId: 'track_d');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Out-of-bounds is ignored.
+      controller.removeFromQueue(-1, videoId: 'track_a');
+      controller.removeFromQueue(99, videoId: 'track_d');
+      expect(ids(), ['track_a', 'track_b', 'track_c', 'track_d']);
+
+      // Removing after current keeps currentIndex unchanged.
+      controller.removeFromQueue(2, videoId: 'track_c');
+      expect(ids(), ['track_a', 'track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+
+      // Removing before current decrements currentIndex.
+      controller.removeFromQueue(0, videoId: 'track_a');
+      expect(ids(), ['track_b', 'track_d']);
+      expect(container.read(playerControllerProvider).currentIndex, 0);
+
+      expect(mockBackend.setSourceCallCount, setsBefore);
+      expect(mockBackend.playCallCount, playsBefore);
+    });
+
+    test('skipToNext, track completion, and castUpcoming follow the edited queue order', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+
+      // Move track_d right after track_a and remove track_b.
+      controller.moveQueueItem(3, 1);
+      controller.removeFromQueue(2, videoId: 'track_b');
+      expect(ids(), ['track_a', 'track_d', 'track_c']);
+
+      // Cast upcoming matches edited order.
+      final castPlan = controller.castUpcoming(5);
+      expect(castPlan.tracks.map((t) => t.videoId).toList(), [
+        'track_d',
+        'track_c',
+      ]);
+
+      // Manual next follows edited order.
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_d',
+      );
+
+      // Natural completion follows edited order.
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_c',
+      );
+    });
+
+    test('shuffle reorder/remove restores original order without removed tracks when unshuffled', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([
+        fakeApi.trackA,
+        fakeApi.trackB,
+        trackC,
+        trackD,
+      ]);
+      await _flushMicrotasks();
+
+      controller.toggleShuffle();
+      expect(container.read(playerControllerProvider).shuffle, isTrue);
+
+      // Remove track_c from the shuffled queue and move track_a (current) to index 1.
+      final shuffled = container.read(playerControllerProvider).queue;
+      final cIdx = shuffled.indexWhere((t) => t.videoId == 'track_c');
+      expect(cIdx, greaterThan(0));
+      controller.removeFromQueue(cIdx, videoId: 'track_c');
+      controller.moveQueueItem(0, 1);
+      expect(container.read(playerControllerProvider).currentIndex, 1);
+      expect(
+        container.read(playerControllerProvider).currentTrack?.videoId,
+        'track_a',
+      );
+
+      // Turning shuffle off restores original order [track_a, track_b, track_d] without track_c.
+      controller.toggleShuffle();
+      final restored = container.read(playerControllerProvider);
+      expect(restored.shuffle, isFalse);
+      expect(ids(), ['track_a', 'track_b', 'track_d']);
+      expect(restored.currentIndex, 0);
+      expect(restored.currentTrack?.videoId, 'track_a');
+    });
+
+    test(
+      'repeat all wraps to edited head and repeat one stays unchanged',
+      () async {
+        final controller = container.read(playerControllerProvider.notifier);
+        await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+        await _flushMicrotasks();
+
+        // Repeat all: move track_c to head and track_a to tail.
+        controller.cycleRepeatMode(); // all
+        controller.moveQueueItem(2, 0); // [track_c, track_a, track_b]
+        controller.removeFromQueue(2, videoId: 'track_b'); // [track_c, track_a]
+        expect(container.read(playerControllerProvider).currentIndex, 1);
+
+        mockBackend.simulateCompleted();
+        await _flushMicrotasks();
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'track_c',
+        );
+
+        // Repeat one: reorder/remove does not change repeat-one behavior.
+        controller.cycleRepeatMode(); // one
+        controller.moveQueueItem(0, 1); // [track_a, track_c], currentIndex = 1
+        mockBackend.simulateCompleted();
+        await _flushMicrotasks();
+        expect(
+          container.read(playerControllerProvider).currentTrack?.videoId,
+          'track_c',
+        );
+      },
+    );
+
+    test('changing the queue tail refreshes autoplay suggestions', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB, trackC]);
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c']);
+
+      // Move track_b to the tail: autoplay re-fetches with track_b as seed.
+      controller.moveQueueItem(1, 2);
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c', 'track_b']);
+
+      // Remove the tail track_b: tail becomes track_c again and re-fetches.
+      controller.removeFromQueue(2, videoId: 'track_b');
+      await _flushMicrotasks();
+      expect(fakeApi.autoplaySeeds, ['track_c', 'track_b', 'track_c']);
+    });
+  });
+
   group('自動再生', () {
     Future<PlayerController> playAB() async {
       final controller = container.read(playerControllerProvider.notifier);

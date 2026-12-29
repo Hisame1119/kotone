@@ -343,6 +343,7 @@
   "menuAddToQueue": "เพิ่มลงในคิว",
   "menuAddToPlaylist": "บันทึกลงเพลย์ลิสต์",
   "menuRemoveFromPlaylist": "ลบออกจากเพลย์ลิสต์",
+  "menuRemoveFromQueue": "ลบออกจากคิว",
   "menuStartMix": "เริ่มเล่นวิทยุ",
   "menuLike": "ถูกใจ",
   "menuUnlike": "ยกเลิกถูกใจ",

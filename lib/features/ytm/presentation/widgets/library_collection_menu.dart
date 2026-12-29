@@ -339,6 +339,7 @@ Future<void> showYtmItemMenu(
   WidgetRef ref,
   YtmTrack item, {
   VoidCallback? onRemoveFromPlaylist,
+  VoidCallback? onRemoveFromQueue,
   String? notInterestedToken,
 }) async {
   if (item.isPlayable) {
@@ -347,6 +348,7 @@ Future<void> showYtmItemMenu(
       ref,
       item,
       onRemoveFromPlaylist: onRemoveFromPlaylist,
+      onRemoveFromQueue: onRemoveFromQueue,
       notInterestedToken: notInterestedToken,
     );
     return;
