@@ -53,7 +53,8 @@ class MockVideoBackend implements VideoPlaybackBackend {
   /// This many play() calls start nothing yet (the first frame is pending).
   int playStartFailuresRemaining = 0;
 
-  /// Holds [setVideoSource] until completed (simulates a slow load).
+  /// Holds [setVideoSource] until completed (simulates a slow load). A load that
+  /// is not wanted anymore stays held too, which is the hardest case.
   Completer<void>? loadGate;
 
   /// Delays applied to successive seeks (simulates slow seeks).

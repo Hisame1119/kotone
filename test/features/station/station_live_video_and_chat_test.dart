@@ -3774,6 +3774,10 @@ void main() {
         for (final i in order) {
           gates[i].complete();
           await _pumpFrames(tester, count: 6);
+          // The others are still loading: they must not mute this one.
+          if (i == 2) {
+            expect(stateOf(h).status, StationPlaybackStatus.playing);
+          }
         }
         final shown = stateOf(h).current!.videoId;
         expect(stateOf(h).status, StationPlaybackStatus.playing);
@@ -3783,6 +3787,18 @@ void main() {
         expect(h.video.status, PlayerPlaybackStatus.playing);
       }
       expect(api.liveAudioCalls, isEmpty);
+
+      // A failing load does not stop the next one.
+      final failing = h.video.loadGate = Completer<void>();
+      unawaited(station.skip(1));
+      await _pumpFrames(tester, count: 6);
+      h.video.loadGate = null;
+      unawaited(station.skip(1));
+      await _pumpFrames(tester, count: 6);
+      failing.completeError(StateError('load'));
+      await _pumpFrames(tester, count: 6);
+      expect(stateOf(h).status, StationPlaybackStatus.playing);
+      expect(h.video.status, PlayerPlaybackStatus.playing);
 
       // Closed while loading: nothing starts afterwards.
       final gate = h.video.loadGate = Completer<void>();

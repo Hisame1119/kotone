@@ -16,7 +16,7 @@ class _FakePlatform extends VideoPlayerPlatform {
 
   /// Players that never get ready.
   final Set<int> stuck = {};
-  final Set<int> disposed = {};
+  final List<int> disposed = [];
 
   /// Positions returned one by one; null fails the read. The last one repeats.
   List<int?> positions = [0];
@@ -173,6 +173,7 @@ void main() {
       url: 'https://live.invalid/$name.m3u8',
       isLive: true,
     );
+    // Given up while the plugin is still creating it.
     platform.stuck.add(0);
     final first = load('a');
     final firstId = backend.loadId;
@@ -180,17 +181,20 @@ void main() {
     final second = load('b');
     expect(backend.loadId, isNot(firstId));
     await Future.wait([first, second]).timeout(const Duration(seconds: 2));
-    expect(platform.disposed, {0});
+    expect(platform.disposed, isEmpty, reason: 'the plugin is setting it up');
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(platform.disposed, [0]);
     await backend.play();
     expect(platform.calls, contains('play:1'));
 
     // A stop ends a load as well.
     platform.stuck.add(2);
     final third = load('c');
-    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
     await backend.stop();
     await third.timeout(const Duration(seconds: 2));
-    expect(platform.disposed, {0, 1, 2});
+    await Future<void>.delayed(Duration.zero);
+    expect(platform.disposed, [0, 1, 2]);
   });
 
   group('#296: start stats', () {

@@ -456,15 +456,18 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       final initStopwatch = Stopwatch()..start();
       // A load nobody wants anymore must not compete with the next one.
       final abandoned = _preparing = Completer<void>();
-      await Future.any([controller.initialize(), abandoned.future]);
-      if (identical(_preparing, abandoned)) _preparing = null;
+      try {
+        await Future.any([controller.initialize(), abandoned.future]);
+      } finally {
+        if (identical(_preparing, abandoned)) _preparing = null;
+      }
       if (_disposed || generation != _loadGeneration) {
         DeviceLog.write(
           'video-backend',
           'init dropped live=$isLive '
               'afterMs=${initStopwatch.elapsedMilliseconds}',
         );
-        await controller.dispose();
+        unawaited(_discard(controller, initStopwatch.elapsed));
         return null;
       }
       DeviceLog.write(
@@ -498,6 +501,20 @@ class NativeVideoBackend implements VideoPlaybackBackend {
       } catch (_) {}
       return null;
     }
+  }
+
+  /// Far longer than the plugin takes to create a player and listen to it.
+  static const Duration _pluginSetUp = Duration(milliseconds: 500);
+
+  /// Disposes a player that was given up [age] after its start.
+  ///
+  /// Disposed before it listens to its player, the plugin would do so
+  /// afterwards and never stop, so a very young one gets the time it needs.
+  Future<void> _discard(VideoPlayerController controller, Duration age) async {
+    if (age < _pluginSetUp) await Future<void>.delayed(_pluginSetUp - age);
+    try {
+      await controller.dispose();
+    } catch (_) {}
   }
 
   void _attachController(VideoPlayerController controller, int generation) {
