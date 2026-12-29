@@ -18,6 +18,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 class _Api implements YtmApiClient, YtmFeedbackApi {
   final List<List<String>> batches = [];
   final List<String> singles = [];
+  bool singleResult = true;
 
   /// Tokens the server refuses.
   Set<String> refused = {};
@@ -40,7 +41,7 @@ class _Api implements YtmApiClient, YtmFeedbackApi {
     CancelToken? cancelToken,
   }) async {
     singles.add(feedbackToken);
-    return true;
+    return singleResult;
   }
 
   @override
@@ -335,6 +336,19 @@ void main() {
       expect(adapter.requests, hasLength(2));
     });
 
+    test('an answer without a history fails', () async {
+      for (final answer in [
+        {
+          'error': {'code': 401},
+        },
+        <String, dynamic>{'responseContext': const {}},
+      ]) {
+        final adapter = _Adapter({'browse': answer});
+        expect(await client(adapter).removeFromPlaybackHistory('v1'), isFalse);
+        expect(adapter.requests, hasLength(1));
+      }
+    });
+
     test('signed out makes no request', () async {
       final adapter = _Adapter(const {});
       expect(
@@ -474,6 +488,16 @@ void main() {
       await c.read(ytmQuickAccessPinsProvider.notifier).togglePin(_album);
       await _flush();
       expect(isHidden(c, _album), isFalse);
+    });
+
+    test('not by a pin the server refuses', () async {
+      final c = await start();
+      await hidden(c).markNotInterested(_album, 'NI');
+      api.singleResult = false;
+      await c.read(ytmQuickAccessPinsProvider.notifier).togglePin(_album);
+      await _flush();
+      expect(pins(c), isEmpty);
+      expect(isHidden(c, _album), isTrue);
     });
 
     test('by a play on another device, also across a restart', () async {

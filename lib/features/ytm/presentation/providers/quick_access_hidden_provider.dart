@@ -137,16 +137,19 @@ class QuickAccessHiddenNotifier extends Notifier<QuickAccessHidden> {
   void onCollectionPlayed(String browseId) =>
       unawaited(_onPlayed(quickAccessHiddenCollectionKey(browseId)));
 
-  Future<void> _onPlayed(String key) async {
-    final playedAt = clock().millisecondsSinceEpoch;
+  Future<void> _onPlayed(String key) =>
+      _unhideUnlessNewer(key, clock().millisecondsSinceEpoch);
+
+  /// The user pinned [track] on this device at [atMs]. Only to be called once
+  /// the pin holds: a refused one must leave the item hidden.
+  Future<void> onPinned(YtmTrack track, {required int atMs}) =>
+      _unhideUnlessNewer(quickAccessHiddenKey(track), atMs);
+
+  /// Shows [key] again unless it was hidden after [atMs].
+  Future<void> _unhideUnlessNewer(String key, int atMs) async {
     if (!await _ready()) return;
     final hiddenAt = state.items[key]?.hiddenAtMs;
-    if (hiddenAt != null && hiddenAt <= playedAt) _unhide(key);
-  }
-
-  /// The user pinned [track] on this device.
-  Future<void> onPinned(YtmTrack track) async {
-    if (await _ready()) _unhide(quickAccessHiddenKey(track));
+    if (hiddenAt != null && hiddenAt <= atMs) _unhide(key);
   }
 
   /// Takes the pin state reported by the server. Returns the keys whose

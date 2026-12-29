@@ -650,9 +650,8 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final nowPinned = !wasPinned;
     // Episodes can no longer be pinned, only unpinned (#159).
     if (nowPinned && track.isEpisode) return false;
-    if (nowPinned) {
-      unawaited(ref.read(quickAccessHiddenProvider.notifier).onPinned(track));
-    }
+    final hidden = ref.read(quickAccessHiddenProvider.notifier);
+    final pinnedAtMs = hidden.clock().millisecondsSinceEpoch;
 
     final cachedTokens = _tokenCache[targetKey];
     final pinToken = track.pinFeedbackToken ?? cachedTokens?.pinToken;
@@ -740,6 +739,11 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       }
     }
 
+    if (nowPinned &&
+        ref.mounted &&
+        ref.read(authControllerProvider).feedCacheScope == scope) {
+      unawaited(hidden.onPinned(track, atMs: pinnedAtMs));
+    }
     return nowPinned;
   }
 }

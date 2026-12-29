@@ -2746,6 +2746,11 @@ class YtmInnerTubeClient
       body: const {'browseId': 'FEmusic_history'},
       cancelToken: cancelToken,
     );
+    // Without a history in the answer nothing is known about the song.
+    if (json['error'] != null || json['contents'] == null) {
+      DeviceLog.write('history', 'remove failed history_unavailable');
+      return false;
+    }
     final found = YtmInnerTubeParser.parseHistoryRemovalTokens(json, videoId);
     if (found.rows == 0) return true;
     if (found.tokens.length < found.rows) {
