@@ -52,6 +52,7 @@ import '../../data/video_backend.dart';
 import '../../domain/duration_resolution.dart';
 import '../../domain/history_removals.dart';
 import '../../domain/player_models.dart';
+import '../../domain/video_buffer_stall_detector.dart';
 import '../../domain/recent_history_merge.dart';
 import '../../domain/stream_prefetch_manager.dart';
 import '../../domain/stream_retry_policy.dart';
@@ -484,6 +485,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   void setAppForeground(bool foreground) {
     if (!ref.mounted || _isAppForeground == foreground) return;
     _isAppForeground = foreground;
+    // The time asleep is no time the video stood still.
+    _videoStall.reset();
     if (!foreground) {
       if (state.isUsingVideoBackend &&
           !_stationOwnsBackend &&
@@ -528,7 +531,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (state.status == PlayerPlaybackStatus.paused) {
       if (_videoBackend.handlesAudioFocus) return;
       _awaitingInitialPlayback = true;
-      unawaited(_videoBackend.play());
+      unawaited(_playVideo());
     } else if (state.status == PlayerPlaybackStatus.playing ||
         state.status == PlayerPlaybackStatus.loading) {
       unawaited(_videoBackend.resumeAfterForeground());
@@ -542,14 +545,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
         !state.isUsingVideoBackend) {
       return;
     }
-    await _videoBackend.pause();
+    await _pauseVideo();
   }
 
   Future<void> _playActiveBackend() {
     _handoff?.wantsPlay = true;
     if (!state.isUsingVideoBackend) return _backend.play();
     if (!_isAppForeground) _latchBackgroundVideoResume();
-    return _videoBackend.play();
+    return _playVideo();
   }
 
   Future<void> _pauseActiveBackend() {
@@ -559,7 +562,103 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (_isDirectLoadInFlight && _directLoadAutoPlay) {
       return _pauseDirectLoad();
     }
-    return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
+    return state.isUsingVideoBackend ? _pauseVideo() : _backend.pause();
+  }
+
+  /// The only way to start the video of a song: from here on it is meant to
+  /// play, and is watched for stopping by itself (#397).
+  Future<void> _playVideo() {
+    if (!_videoPlaybackWanted) {
+      _videoPlaybackWanted = true;
+      _videoStall.reset();
+    }
+    _videoStallTimer ??= Timer.periodic(
+      videoStallCheckInterval,
+      (_) => checkVideoStall(),
+    );
+    return _videoBackend.play();
+  }
+
+  /// The only way to pause it.
+  Future<void> _pauseVideo() {
+    _dropVideoPlaybackIntent();
+    return _videoBackend.pause();
+  }
+
+  void _dropVideoPlaybackIntent() {
+    _videoPlaybackWanted = false;
+    _stopVideoStallWatch();
+  }
+
+  /// Leaves alone whether the video is meant to play.
+  void _stopVideoStallWatch() {
+    _videoStallTimer?.cancel();
+    _videoStallTimer = null;
+    _videoStallCheckedAt = null;
+    _videoStall.reset();
+  }
+
+  /// Looks once whether the video stopped at the end of its buffer, and gets it
+  /// going again: first with a new stream, then with the audio of the song.
+  @visibleForTesting
+  void checkVideoStall() {
+    if (!ref.mounted || !state.isUsingVideoBackend) {
+      _dropVideoPlaybackIntent();
+      return;
+    }
+    final now = monotonicNow();
+    final wallNow = clock();
+    final last = _videoStallCheckedAt;
+    _videoStallCheckedAt = (now, wallNow);
+    // In the background the timer, and with it one of the clocks, may sleep.
+    final slept =
+        last == null ||
+        now - last.$1 > _videoStallMaxGap ||
+        wallNow.difference(last.$2).abs() > _videoStallMaxGap;
+    final seekAt = _lastUserSeekAt;
+    if (slept ||
+        !_videoPlaybackWanted ||
+        _stationOwnsBackend ||
+        _casting ||
+        _activeOverrideUrl != null ||
+        _isSuppressingBackendEvents ||
+        _recoveringStream ||
+        _handoff != null ||
+        _completionHandledGeneration == _playbackGeneration ||
+        _backend.isAudioInterruptionActive ||
+        // Another app took over the sound, which Android does not announce.
+        (_videoBackend.handlesAudioFocus &&
+            state.status == PlayerPlaybackStatus.paused) ||
+        _activeVideoStreamInfo?.isLive == true ||
+        (seekAt != null && wallNow.difference(seekAt) < _videoStallSeekGrace)) {
+      _videoStall.reset();
+      return;
+    }
+    final stall = _videoStall.check(
+      // A play that has not shown any effect waits like a buffering one.
+      status: _awaitingInitialPlayback
+          ? PlayerPlaybackStatus.loading
+          : state.status,
+      positionMs: _videoBackend.currentPositionMs,
+      bufferedMs: _videoBackend.currentBufferedPositionMs,
+      durationMs: state.durationMs,
+      now: now,
+    );
+    if (stall == null) return;
+    _videoStallRecoveries++;
+    DeviceLog.write(
+      'player',
+      'video buffer stall detected status=${state.status.name} '
+          'pos=${stall.positionMs} buffered=${stall.bufferedMs} '
+          'dur=${state.durationMs} stallMs=${stall.stallMs} '
+          'attempt=$_videoStallRecoveries foreground=$_isAppForeground',
+    );
+    unawaited(
+      _recoverVideoStream(
+        afterStall: true,
+        skipVideoRetry: _videoStallRecoveries > 1,
+      ),
+    );
   }
 
   Future<void> _seekActiveBackend(int positionMs) => state.isUsingVideoBackend
@@ -734,6 +833,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// Identity of the running video re-acquisition.
   Object? _videoRecovery;
   bool get _recoveringStream => _acquisition != null || _videoRecovery != null;
+
+  /// Whether the video of the song is meant to play right now, whatever the
+  /// player reports.
+  bool _videoPlaybackWanted = false;
+  final _videoStall = VideoBufferStallDetector();
+  Timer? _videoStallTimer;
+  (Duration, DateTime)? _videoStallCheckedAt;
+
+  /// Stalls of the current song. Counted apart from [_streamRecoveryAttempts],
+  /// which other failures use up as well.
+  int _videoStallRecoveries = 0;
+  static const Duration _videoStallMaxGap = Duration(seconds: 3);
+  static const Duration _videoStallSeekGrace = Duration(seconds: 3);
+
+  @visibleForTesting
+  Duration videoStallCheckInterval = const Duration(seconds: 1);
 
   static final Stopwatch _uptime = Stopwatch()..start();
 
@@ -1182,7 +1297,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
           // The OS may have stopped the video without a state change. This
           // does nothing when the video is really playing.
           unawaited(_videoBackend.resumeAfterForeground());
-        } else if (!_isStartingAfterHandoff) {
+        } else if (!_isStartingAfterHandoff &&
+            // It goes on by itself; a toggle would pause it.
+            !(_videoRecovery != null && _videoPlaybackWanted)) {
           unawaited(togglePlayPause());
         }
         return;
@@ -1723,7 +1840,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       if (wasUsingVideo) {
         try {
-          await _videoBackend.pause();
+          await _pauseVideo();
         } catch (_) {}
         try {
           await _videoBackend.stop();
@@ -1775,6 +1892,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
       _activeCancelToken?.cancel('superseded');
       _activeCancelToken = cancelToken;
       _streamRecoveryAttempts = 0;
+      _videoStallRecoveries = 0;
+      _dropVideoPlaybackIntent();
       _suppressBackendEvents = true;
       _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
       state = state.copyWith(
@@ -1909,6 +2028,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _videoRecovery = null;
     _suppressBackendEvents = false;
     _streamRecoveryAttempts = 0;
+    _videoStallRecoveries = 0;
+    _dropVideoPlaybackIntent();
     _lastUserSeekAt = null;
     _lastUserSeekCompletedAt = null;
     _setDiscretePositionMs(0);
@@ -2043,6 +2164,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _sleepTimer?.cancel();
     _playbackStartWatchdog?.cancel();
     _stopEndWatch();
+    _dropVideoPlaybackIntent();
     _acquisition?.cancel();
     _acquisition = null;
     _prefetchTimer?.cancel();
@@ -2339,6 +2461,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     _streamRecoveryAttempts = 0;
+    _videoStallRecoveries = 0;
+    _dropVideoPlaybackIntent();
     _videoRecovery = null;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
@@ -2592,6 +2716,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final demoLyricsLoadSeq = ++_lyricsLoadSeq;
     final demoLyricsToken = _resetLyricsCancelToken();
     _streamRecoveryAttempts = 0;
+    _videoStallRecoveries = 0;
+    _dropVideoPlaybackIntent();
     _videoRecovery = null;
     _suppressBackendEvents = true;
     _awaitingInitialPlayback = sleepSerial == _sleepExpirySerial;
@@ -2892,6 +3018,35 @@ class PlayerController extends Notifier<PlayerQueueState> {
       await _pauseDirectLoad();
       return;
     }
+    if (_videoRecovery != null && state.isUsingVideoBackend) {
+      if (_videoPlaybackWanted) {
+        final pressedAt = _lastPlayPressAt;
+        if (pressedAt != null &&
+            monotonicNow() - pressedAt < _repeatedPressWindow) {
+          return;
+        }
+        _awaitingInitialPlayback = false;
+        _blockBackgroundVideoResume(
+          _BackgroundVideoResumeBlockReason.userPaused,
+        );
+        await _pauseVideo();
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.paused,
+          isLoadingStream: false,
+        );
+      } else {
+        // The recovery starts the video when it is ready.
+        _lastPlayPressAt = monotonicNow();
+        _videoPlaybackWanted = true;
+        if (!_isAppForeground) _latchBackgroundVideoResume();
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.loading,
+          isLoadingStream: true,
+        );
+      }
+      unawaited(_syncExternalMediaSession(force: true));
+      return;
+    }
     if (_isStartingAfterHandoff) {
       _playbackStartWatchdog?.cancel();
       // A pause before the first sound produces no state change to follow.
@@ -2955,6 +3110,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         (activeStreamExpired || state.status == PlayerPlaybackStatus.error) &&
         state.currentTrack != null) {
       if (state.isUsingVideoBackend) {
+        _videoPlaybackWanted = true;
         await _recoverVideoStream();
         return;
       }
@@ -2994,6 +3150,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _completionHandledGeneration = -1;
     _endWatchStallTicks = 0;
     _endWatchLastPositionMs = -1;
+    _videoStall.reset();
     _lastUserSeekAt = userSeek ? clock() : null;
     _lastUserSeekCompletedAt = null;
     // 曲の長さは実際の音声より少し長いことがあり、その外へ飛ぶと iOS は
@@ -3458,6 +3615,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     // A timed timer still has a station to stop.
     if (!_stationOwnsBackend || state.sleepTimerAtTrackEnd) clearSleepTimer();
     _stopEndWatch();
+    _dropVideoPlaybackIntent();
     _endHistorySession();
     _playbackGeneration++;
     _mediaSwitchGeneration++;
@@ -6236,12 +6394,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _closeHandoff(handoff);
     if (!startsPlaying) {
       _awaitingInitialPlayback = false;
+      _dropVideoPlaybackIntent();
       return;
     }
     _awaitingInitialPlayback = true;
     _startingAfterHandoffGeneration = generation;
     if (!_isAppForeground) _latchBackgroundVideoResume();
-    await _videoBackend.play();
+    await _playVideo();
   }
 
   /// Goes back to the song while the video keeps playing until the song is
@@ -6428,7 +6587,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _mediaSwitchSuppressCount++;
     try {
       try {
-        await _videoBackend.pause();
+        await _pauseVideo();
       } catch (_) {}
       if (!_isCurrentHandoff(handoff, generation)) return;
       // A video recovery still running must not come back.
@@ -6517,7 +6676,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _mediaSwitchSuppressCount++;
     try {
       try {
-        await _videoBackend.pause();
+        await _pauseVideo();
       } catch (_) {}
       try {
         await _videoBackend.stop();
@@ -6722,7 +6881,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// Re-acquires the video stream once. If that fails, continues with the
   /// audio of the song, which then persists like any other acquisition.
-  Future<void> _recoverVideoStream() async {
+  ///
+  /// Starts nothing when playback is no longer wanted by the time it is ready.
+  /// [skipVideoRetry] goes to the audio right away.
+  Future<void> _recoverVideoStream({
+    bool afterStall = false,
+    bool skipVideoRetry = false,
+  }) async {
     if (!ref.mounted) return;
     final handoff = _handoff;
     if (handoff != null && !handoff.toVideo) {
@@ -6738,10 +6903,11 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
     final recovery = _videoRecovery = Object();
     _stopEndWatch();
+    _stopVideoStallWatch();
     // 取り直しの無音時間を聴いた時間に含めない（再開後の playing で再開）。
     _flushHistorySegment();
     _isPlayingOfflineTrack = false;
-    _streamRecoveryAttempts += 1;
+    if (!afterStall) _streamRecoveryAttempts += 1;
     final generation = _playbackGeneration;
     final resumePos = currentPlaybackPositionMs > 0
         ? currentPlaybackPositionMs
@@ -6764,37 +6930,38 @@ class PlayerController extends Notifier<PlayerQueueState> {
         isLoadingStream: true,
         clearErrorMessage: true,
       );
-      final refreshed = await _videoStreamApi?.resolveVideoStream(
-        videoId,
-        cancelToken: cancelToken,
-      );
+      // Neither the request nor the player has to answer.
+      var gaveUp = false;
+      final ready =
+          !skipVideoRetry &&
+          await _reloadVideo(
+            videoId,
+            resumePos,
+            cancelToken,
+            isCurrent: () => !gaveUp && isCurrent(),
+          ).timeout(
+            MediaHandoff.loadTimeout,
+            onTimeout: () {
+              gaveUp = true;
+              return false;
+            },
+          );
       if (!isCurrent()) return;
-      if (refreshed != null && refreshed.hasVideo) {
-        _activeVideoStreamInfo = refreshed;
-        _videoStreamStale = false;
-        _suppressBackendEvents = true;
-        await _videoBackend.setVolume(_effectiveVideoVolume);
-        await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
-        await _videoBackend.setPreferredMaxHeight(
-          ref.read(videoQualityProvider).maxHeight,
-          applyNow: false,
-        );
-        await _videoBackend.setReducedQuality(!state.isVideoSurfaceVisible);
-        await _videoBackend.setVideoSource(
-          url: refreshed.url,
-          headers: refreshed.headers,
-          initialPositionMs: resumePos,
-          fallbackUrl: refreshed.fallbackUrl,
-          isLive: refreshed.isLive,
-        );
-        if (isCurrent()) {
-          _suppressBackendEvents = false;
-          _syncBufferedPositionFromActiveBackend();
-          if (!_isAppForeground) {
-            _latchBackgroundVideoResume();
-          }
-          await _videoBackend.play();
+      if (ready) {
+        _suppressBackendEvents = false;
+        _syncBufferedPositionFromActiveBackend();
+        if (!_videoPlaybackWanted) {
+          _awaitingInitialPlayback = false;
+          state = state.copyWith(
+            status: PlayerPlaybackStatus.paused,
+            isLoadingStream: false,
+          );
+          return;
         }
+        if (!_isAppForeground) {
+          _latchBackgroundVideoResume();
+        }
+        await _playVideo();
         return;
       }
     } catch (_) {
@@ -6817,14 +6984,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
     } catch (_) {}
     _clearExternalMediaSession();
     if (!isCurrent()) return;
+    final plays = _videoPlaybackWanted;
+    _dropVideoPlaybackIntent();
     _setDiscretePositionMs(songPos);
     _setBufferedPositionImmediate(0);
     state = state.copyWith(
       isUsingVideoBackend: false,
       activeMediaMode: PlayerMediaMode.song,
       positionMs: songPos,
-      status: PlayerPlaybackStatus.loading,
-      isLoadingStream: true,
+      status: plays
+          ? PlayerPlaybackStatus.loading
+          : PlayerPlaybackStatus.paused,
+      isLoadingStream: plays,
       clearErrorMessage: true,
     );
     await _resolveAndStartAudio(
@@ -6834,7 +7005,42 @@ class PlayerController extends Notifier<PlayerQueueState> {
       fallbackStreamUrl: _activeFallbackUrl,
       cancelToken: cancelToken,
       initialPositionMs: songPos,
+      autoPlay: plays,
     );
+  }
+
+  /// Fetches and loads the video again. False when there is none, or when
+  /// nobody waits for it anymore.
+  Future<bool> _reloadVideo(
+    String videoId,
+    int positionMs,
+    CancelToken cancelToken, {
+    required bool Function() isCurrent,
+  }) async {
+    final refreshed = await _videoStreamApi?.resolveVideoStream(
+      videoId,
+      cancelToken: cancelToken,
+    );
+    if (!isCurrent() || refreshed == null || !refreshed.hasVideo) return false;
+    _activeVideoStreamInfo = refreshed;
+    _videoStreamStale = false;
+    _suppressBackendEvents = true;
+    await _videoBackend.setVolume(_effectiveVideoVolume);
+    await _videoBackend.setSpeed(ref.read(playbackSpeedProvider));
+    await _videoBackend.setPreferredMaxHeight(
+      ref.read(videoQualityProvider).maxHeight,
+      applyNow: false,
+    );
+    await _videoBackend.setReducedQuality(!state.isVideoSurfaceVisible);
+    if (!isCurrent()) return false;
+    await _videoBackend.setVideoSource(
+      url: refreshed.url,
+      headers: refreshed.headers,
+      initialPositionMs: positionMs,
+      fallbackUrl: refreshed.fallbackUrl,
+      isLive: refreshed.isLive,
+    );
+    return isCurrent();
   }
 
   /// 曲の終了を 1 回だけ処理する（プレイヤーの合図と見張りの共通入口）。
@@ -6842,6 +7048,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (_completionHandledGeneration == _playbackGeneration) return;
     _completionHandledGeneration = _playbackGeneration;
     _stopEndWatch();
+    _dropVideoPlaybackIntent();
     // 実位置を優先し、取れない（0 や曲長超え）ときだけ曲長で閉じる。
     final pos = currentPlaybackPositionMs;
     final duration = state.durationMs;

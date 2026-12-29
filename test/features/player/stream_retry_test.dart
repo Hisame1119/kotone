@@ -872,6 +872,9 @@ void main() {
       t.api.fails = (_, _) => true;
       await switchToVideo(t);
       expect(t.state.isPlaying, isTrue);
+      // The position never moves here; without media ahead it would count as
+      // stuck (#397).
+      t.video.simulateBufferedPosition(100000);
       final calls = t.api.calls.length;
       await t.wait(s * 40);
       expect(t.api.calls.length, calls);

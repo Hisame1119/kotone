@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/core/app_message.dart';
+import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/core/platform/web_runtime.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
@@ -1524,6 +1526,352 @@ void main() {
       await _pumpMicrotasks(20);
       expect(read().currentTrack?.videoId, songTwo.videoId);
       expect(read().isUsingVideoBackend, isTrue);
+    });
+  });
+
+  group('a video that stops at the end of its buffer (#397)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
+    PlayerController ctrl() =>
+        container.read(playerControllerProvider.notifier);
+    late Duration uptime;
+    late DateTime wall;
+
+    /// Lets [seconds] pass, with a check in each of them.
+    void wait(int seconds) {
+      for (var i = 0; i < seconds; i++) {
+        uptime += const Duration(seconds: 1);
+        wall = wall.add(const Duration(seconds: 1));
+        ctrl().checkVideoStall();
+      }
+    }
+
+    void getStuck(PlayerPlaybackStatus status, {int positionMs = 60000}) {
+      videoBackend
+        ..simulatePosition(positionMs)
+        ..simulateBufferedPosition(positionMs + 300)
+        ..simulateStateOnly(status);
+    }
+
+    Future<void> startVideo() async {
+      uptime = Duration.zero;
+      wall = DateTime(2026, 12, 30);
+      ctrl()
+        ..monotonicNow = (() => uptime)
+        ..clock = (() => wall)
+        ..videoStallCheckInterval = const Duration(days: 1);
+      await ctrl().setVideoSurfaceVisible(true);
+      await ctrl().playTrack(songTrack, queue: const [songTrack, songTwo]);
+      await _pumpMicrotasks();
+      await ctrl().setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+      wait(1);
+      DeviceLog.clearForTest();
+    }
+
+    for (final (status, seconds) in [
+      (PlayerPlaybackStatus.playing, 4),
+      (PlayerPlaybackStatus.paused, 4),
+      (PlayerPlaybackStatus.loading, 8),
+    ]) {
+      test(
+        'goes on from the same place when stuck in ${status.name}',
+        () async {
+          await startVideo();
+          final loads = videoBackend.setSourceCallCount;
+          getStuck(status);
+          await _pumpMicrotasks();
+          wait(seconds);
+          await _pumpMicrotasks(12);
+          expect(videoBackend.setSourceCallCount, loads);
+          wait(1);
+          await _pumpMicrotasks(12);
+          expect(videoBackend.setSourceCallCount, loads + 1);
+          expect(videoBackend.currentPositionMs, 60000);
+          expect(read().isUsingVideoBackend, isTrue);
+          expect(read().isPlaying, isTrue);
+          expect(read().isLoadingStream, isFalse);
+
+          final log = DeviceLog.dump();
+          expect(log, contains('video buffer stall detected'));
+          expect(log, contains('pos=60000 buffered=60300'));
+          for (final secret in [mvTrack.videoId, songTrack.videoId, 'Dawn']) {
+            expect(
+              log.split('\n').where((l) => l.contains('stall detected')).single,
+              isNot(contains(secret)),
+            );
+          }
+        },
+      );
+    }
+
+    test('the timer runs while the video is meant to play', () async {
+      await startVideo();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      ctrl()
+        ..videoStallCheckInterval = const Duration(milliseconds: 1)
+        // Every look at the clock takes a while.
+        ..monotonicNow = () => uptime += const Duration(milliseconds: 500);
+      await ctrl().togglePlayPause();
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      for (
+        var i = 0;
+        i < 200 && videoBackend.setSourceCallCount == loads;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(videoBackend.setSourceCallCount, loads + 1);
+    });
+
+    test('a second stall goes on with the audio of the song', () async {
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(5);
+      await _pumpMicrotasks(12);
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing, positionMs: 80000);
+      wait(6);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads);
+      expect(read().isUsingVideoBackend, isFalse);
+      expect(read().userPreferredVideoMode, isTrue);
+      expect(read().isPlaying, isTrue);
+      expect(audioBackend.currentPositionMs, 70000);
+
+      // The next song starts with a clean count.
+      await ctrl().skipToNext();
+      await _pumpMicrotasks(12);
+      expect(read().isUsingVideoBackend, isTrue);
+      final next = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(6);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, next + 1);
+      expect(read().isUsingVideoBackend, isTrue);
+    });
+
+    test('other recoveries do not use up the one of a stall', () async {
+      await startVideo();
+      videoBackend.simulateError(
+        const AppMessage(AppMessageKind.audioLoadOrPlaybackFailed),
+      );
+      await _pumpMicrotasks(12);
+      expect(read().isPlaying, isTrue);
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(6);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isUsingVideoBackend, isTrue);
+    });
+
+    test('pressing play while it is stuck does not switch this off', () async {
+      await startVideo();
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.loading);
+      await _pumpMicrotasks();
+      wait(3);
+      videoBackend.playStartFailuresRemaining = 1;
+      await ctrl().togglePlayPause();
+      wait(6);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('works in the background and after coming back', () async {
+      await startVideo();
+      ctrl().setAppForeground(false);
+      var loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(6);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isPlaying, isTrue);
+
+      // A new song, paused by the OS while away.
+      ctrl().setAppForeground(true);
+      await ctrl().skipToNext();
+      await _pumpMicrotasks(12);
+      ctrl().setAppForeground(false);
+      getStuck(PlayerPlaybackStatus.paused);
+      await _pumpMicrotasks();
+      loads = videoBackend.setSourceCallCount;
+      videoBackend.playStartFailuresRemaining = 1;
+      ctrl().setAppForeground(true);
+      wait(10);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('the time the device slept does not count', () async {
+      await startVideo();
+      final loads = videoBackend.setSourceCallCount;
+      getStuck(PlayerPlaybackStatus.playing);
+      wait(3);
+      // Only the wall clock goes on in deep sleep.
+      wall = wall.add(const Duration(minutes: 5));
+      wait(4);
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads);
+    });
+
+    final stops = <String, Future<void> Function()>{
+      'a user pause': () => ctrl().togglePlayPause(),
+      'a remote pause': () async => audioBackend.simulatePauseRequest(),
+      'an interruption': () async =>
+          audioBackend.simulateInterruptionPauseBegin(),
+      'the sleep timer': () async {
+        ctrl().setSleepTimer(const Duration(milliseconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      },
+      'another app on Android': () async {
+        videoBackend
+          ..handlesAudioFocus = true
+          ..simulateStateOnly(PlayerPlaybackStatus.paused);
+      },
+      'a seek': () => ctrl().seekToMs(60000),
+      'the end': () async => videoBackend.simulatePosition(198000),
+      'enough buffer': () async => videoBackend.simulateBufferedPosition(90000),
+    };
+    for (final MapEntry(key: name, value: stop) in stops.entries) {
+      test('$name is not taken for a stall', () async {
+        await startVideo();
+        getStuck(PlayerPlaybackStatus.playing);
+        await stop();
+        await _pumpMicrotasks(12);
+        final loads = videoBackend.setSourceCallCount;
+        final plays = videoBackend.playCallCount + audioBackend.playCallCount;
+        // The grace after a seek is only three seconds.
+        wait(name == 'a seek' ? 5 : 20);
+        await _pumpMicrotasks(12);
+        expect(videoBackend.setSourceCallCount, loads);
+        expect(videoBackend.playCallCount + audioBackend.playCallCount, plays);
+      });
+    }
+
+    for (final videoFails in [false, true]) {
+      final result = videoFails ? 'the audio' : 'the video';
+      test('a pause while recovering keeps $result silent, play starts '
+          'it', () async {
+        await startVideo();
+        getStuck(PlayerPlaybackStatus.playing);
+        await _pumpMicrotasks();
+        final gate = videoBackend.loadGate = Completer<void>();
+        wait(5);
+        await _pumpMicrotasks(12);
+        expect(read().status, PlayerPlaybackStatus.loading);
+        final plays = videoBackend.playCallCount + audioBackend.playCallCount;
+        await ctrl().togglePlayPause();
+        expect(read().status, PlayerPlaybackStatus.paused);
+        expect(read().isLoadingStream, isFalse);
+
+        if (videoFails) {
+          gate.completeError(StateError('load'));
+        } else {
+          gate.complete();
+        }
+        videoBackend.loadGate = null;
+        await _pumpMicrotasks(20);
+        expect(videoBackend.playCallCount + audioBackend.playCallCount, plays);
+        expect(read().isUsingVideoBackend, !videoFails);
+        expect(read().status, PlayerPlaybackStatus.paused);
+        expect(read().isLoadingStream, isFalse);
+
+        wait(3);
+        await ctrl().togglePlayPause();
+        await _pumpMicrotasks(12);
+        expect(read().isPlaying, isTrue);
+      });
+    }
+
+    test('the sleep timer ending while recovering keeps it silent', () async {
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      final gate = videoBackend.loadGate = Completer<void>();
+      wait(5);
+      await _pumpMicrotasks(12);
+      ctrl().setSleepTimer(const Duration(milliseconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final plays = videoBackend.playCallCount;
+      gate.complete();
+      await _pumpMicrotasks(12);
+      expect(videoBackend.playCallCount, plays);
+      expect(read().status, PlayerPlaybackStatus.paused);
+      expect(read().isLoadingStream, isFalse);
+    });
+
+    test('pausing and playing again while recovering plays once ready; a '
+        'remote play does not pause it', () async {
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      final gate = videoBackend.loadGate = Completer<void>();
+      wait(5);
+      await _pumpMicrotasks(12);
+      await ctrl().togglePlayPause();
+      wait(2);
+      await ctrl().togglePlayPause();
+      expect(read().status, PlayerPlaybackStatus.loading);
+      audioBackend.simulateRemotePlayRequest();
+      await _pumpMicrotasks();
+      gate.complete();
+      await _pumpMicrotasks(12);
+      expect(read().isUsingVideoBackend, isTrue);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('playing an expired video again after a pause still works', () async {
+      api.videoStreams[mvTrack.videoId] = YtmStreamInfo(
+        videoId: mvTrack.videoId,
+        url: 'https://video.example/old.m3u8',
+        mimeType: 'application/vnd.apple.mpegurl',
+        bitrate: 1500000,
+        durationSeconds: 200,
+        durationMs: 200000,
+        isHls: true,
+        hasVideo: true,
+        expiresAt: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      await startVideo();
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks();
+      expect(read().status, PlayerPlaybackStatus.paused);
+      api.videoStreams.remove(mvTrack.videoId);
+      final loads = videoBackend.setSourceCallCount;
+      await ctrl().togglePlayPause();
+      await _pumpMicrotasks(12);
+      expect(videoBackend.setSourceCallCount, loads + 1);
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('a load that never ends gives way to the audio, and its late result '
+        'is not used', () {
+      fakeAsync((async) {
+        unawaited(startVideo());
+        async.elapse(const Duration(seconds: 1));
+        expect(read().isUsingVideoBackend, isTrue);
+        getStuck(PlayerPlaybackStatus.playing);
+        final gate = videoBackend.loadGate = Completer<void>();
+        wait(5);
+        async.elapse(const Duration(seconds: 14));
+        expect(read().isUsingVideoBackend, isTrue);
+        async.elapse(const Duration(seconds: 2));
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(read().isPlaying, isTrue);
+        final plays = videoBackend.playCallCount;
+        gate.complete();
+        async.elapse(const Duration(seconds: 1));
+        expect(videoBackend.playCallCount, plays);
+        expect(read().isUsingVideoBackend, isFalse);
+        expect(read().isPlaying, isTrue);
+        container.dispose();
+        async.flushMicrotasks();
+      });
     });
   });
 
