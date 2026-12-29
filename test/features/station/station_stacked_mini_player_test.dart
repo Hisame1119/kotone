@@ -740,6 +740,33 @@ void main() {
       _expectStationPlaying(c);
     });
 
+    test('stops a station whose video is being loaded', () async {
+      final c = start();
+      final station = c.read(stationControllerProvider.notifier);
+      final gate = video.loadGate = Completer<void>();
+      final opening = station.openAndPlay(_station1);
+      await _settle();
+      expect(video.setSourceCallCount, 1);
+      c.read(playerControllerProvider.notifier).setSleepTimer(short);
+      await runOut();
+      // Playing again must not be disturbed by the load left behind.
+      video.loadGate = null;
+      await station.togglePlayPause();
+      await _settle();
+      _expectStationPlaying(c);
+      c.read(playerControllerProvider.notifier).setSleepTimer(short);
+      await runOut();
+      final plays = audio.playCallCount + video.playCallCount;
+      gate.complete();
+      await opening;
+      await _settle();
+      expect(
+        c.read(stationControllerProvider).status,
+        StationPlaybackStatus.paused,
+      );
+      expect(audio.playCallCount + video.playCallCount, plays);
+    });
+
     test('cancels the station a swipe is about to start', () async {
       final c = start();
       final station = c.read(stationControllerProvider.notifier);
