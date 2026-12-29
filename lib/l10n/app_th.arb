@@ -368,6 +368,7 @@
   "menuLyricsSettings": "การตั้งค่าเนื้อเพลง",
   "menuSleepTimerOff": "ปิด",
   "menuSleepTimerEndOfTrack": "เมื่อเพลงนี้จบ",
+  "sleepTimerCancelledByTrackChange": "ปิดตัวตั้งเวลาหยุดเล่นแล้ว เพราะคุณเปลี่ยนเพลง",
   "menuCreditsUnavailable": "ดึงข้อมูลเครดิตไม่ได้",
   "menuCreditsLoading": "กำลังโหลดเครดิต",
   "menuPinSyncFailed": "ซิงค์การปักหมุดการเข้าถึงด่วนไม่ได้",

@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Paramètres des paroles",
   "menuSleepTimerOff": "Désactiver",
   "menuSleepTimerEndOfTrack": "À la fin de cette chanson",
+  "sleepTimerCancelledByTrackChange": "Minuteur de veille désactivé, car vous avez changé de titre",
   "menuCreditsUnavailable": "Impossible de récupérer les crédits",
   "menuCreditsLoading": "Chargement des crédits",
   "menuPinSyncFailed": "Impossible de synchroniser l’épinglage dans l’accès rapide",

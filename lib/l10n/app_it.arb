@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Impostazioni dei testi",
   "menuSleepTimerOff": "Disattiva",
   "menuSleepTimerEndOfTrack": "Alla fine di questo brano",
+  "sleepTimerCancelledByTrackChange": "Timer di spegnimento disattivato perché hai cambiato brano",
   "menuCreditsUnavailable": "Impossibile recuperare i crediti",
   "menuCreditsLoading": "Caricamento dei crediti",
   "menuPinSyncFailed": "Impossibile sincronizzare il fissaggio in Accesso rapido",

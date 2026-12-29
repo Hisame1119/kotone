@@ -368,6 +368,7 @@
   "menuLyricsSettings": "Lyrics settings",
   "menuSleepTimerOff": "Off",
   "menuSleepTimerEndOfTrack": "At end of this track",
+  "sleepTimerCancelledByTrackChange": "Sleep timer turned off because you changed tracks",
   "menuCreditsUnavailable": "Credits could not be retrieved",
   "menuCreditsLoading": "Loading credits",
   "menuPinSyncFailed": "Could not sync the quick access pin",

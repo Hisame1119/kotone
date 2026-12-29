@@ -368,6 +368,7 @@
   "menuLyricsSettings": "歌詞設定",
   "menuSleepTimerOff": "關閉",
   "menuSleepTimerEndOfTrack": "這首歌結束時",
+  "sleepTimerCancelledByTrackChange": "已切換歌曲，睡眠計時器已關閉",
   "menuCreditsUnavailable": "無法取得製作資訊",
   "menuCreditsLoading": "正在取得製作資訊",
   "menuPinSyncFailed": "無法同步快速存取釘選",

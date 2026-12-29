@@ -18,11 +18,13 @@ enum PlaybackOwner {
 
 class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
   Future<void> Function()? _stationRelease;
+  Future<void> Function()? _stationPause;
   Future<bool>? _pendingTakeForSong;
 
   @override
   PlaybackOwner build() {
     _stationRelease = null;
+    _stationPause = null;
     _pendingTakeForSong = null;
     return PlaybackOwner.song;
   }
@@ -40,6 +42,31 @@ class PlaybackOwnerNotifier extends Notifier<PlaybackOwner> {
   void unregisterStationRelease(Future<void> Function() callback) {
     if (identical(_stationRelease, callback)) {
       _stationRelease = null;
+    }
+  }
+
+  /// Registers how to stop a playing or starting station without giving up
+  /// ownership.
+  void registerStationPause(Future<void> Function() callback) {
+    _stationPause = callback;
+  }
+
+  /// Unregisters [callback] only if it is still the active registration.
+  void unregisterStationPause(Future<void> Function() callback) {
+    if (identical(_stationPause, callback)) {
+      _stationPause = null;
+    }
+  }
+
+  /// Stops the station for the sleep timer, also one that is still starting.
+  Future<void> pauseStation() async {
+    try {
+      await _stationPause?.call();
+    } catch (e) {
+      DeviceLog.write(
+        'playback_owner',
+        'station pause failed kind=${e.runtimeType}',
+      );
     }
   }
 

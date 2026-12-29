@@ -1097,11 +1097,50 @@ void main() {
     },
   );
 
+  testWidgets('the header shows a set sleep timer and opens its sheet (#308)', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final harness = await _pumpPlayer(
+      tester,
+      size: const Size(390, 844),
+      queue: const [videoOnly],
+      videoOnlyIds: const {'vid_only_1'},
+    );
+    final player = harness.container.read(playerControllerProvider.notifier);
+    final button = find.byKey(const Key('player_sleep_timer_btn'));
+    var now = DateTime(2026);
+    player.clock = () => now;
+
+    expect(find.byIcon(Icons.bedtime_rounded), findsNothing);
+    player.setSleepTimer(const Duration(minutes: 10));
+    await _pumpFrames(tester, count: 2);
+    expect(tester.getSemantics(button).label, 'Sleep timer, 10 mins left');
+    // The spoken time follows the clock without other changes.
+    now = now.add(const Duration(minutes: 9, seconds: 15));
+    await tester.pump(const Duration(minutes: 1));
+    expect(tester.getSemantics(button).label, 'Sleep timer, 45 secs left');
+
+    await tester.tap(button);
+    await _pumpFrames(tester, count: 12);
+    await tester.tap(find.byKey(const Key('sleep_timer_end_of_track')));
+    await _pumpFrames(tester, count: 12);
+    expect(
+      tester.getSemantics(button).label,
+      'Sleep timer, At end of this track',
+    );
+    player.clearSleepTimer();
+    await _pumpFrames(tester, count: 2);
+    expect(find.byIcon(Icons.bedtime_rounded), findsNothing);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
   testWidgets(
     'A6: layout holds at 360x640 narrow with CastButton, RTL (ar), textScale 1.3, and 915x412 wide fallback',
     (tester) async {
       // 360x640 + CastButton + RTL (ar) + textScale 1.3
-      await _pumpPlayer(
+      final narrow = await _pumpPlayer(
         tester,
         size: const Size(360, 640),
         queue: const [videoOnly],
@@ -1117,6 +1156,25 @@ void main() {
       );
       expect(stageRect.width / stageRect.height, closeTo(16 / 9, 0.02));
       expect(tester.takeException(), isNull);
+
+      // The narrowest header also has room for the sleep timer (#308).
+      final timer = find.byKey(const Key('player_sleep_timer_btn'));
+      expect(tester.getSize(timer).width, 0);
+      final player = narrow.container.read(playerControllerProvider.notifier);
+      player.setSleepTimer(const Duration(minutes: 10));
+      await _pumpFrames(tester, count: 4);
+      expect(tester.getSize(timer).width, greaterThanOrEqualTo(44));
+      final timerRect = tester.getRect(timer);
+      for (final key in const [
+        'player_media_mode_toggle',
+        'player_cast_btn',
+        'player_more_btn',
+      ]) {
+        final other = tester.getRect(find.byKey(Key(key)));
+        expect(timerRect.deflate(0.01).overlaps(other), isFalse, reason: key);
+      }
+      expect(tester.takeException(), isNull);
+      player.clearSleepTimer();
 
       // 915x412 landscape wide fallback: pill & video screen hidden, drag handle kept.
       await _pumpPlayer(

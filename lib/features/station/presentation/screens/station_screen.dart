@@ -23,6 +23,7 @@ import '../../../player/presentation/providers/player_providers.dart';
 import '../../../player/presentation/widgets/auto_scroll_text.dart';
 import '../../../player/presentation/widgets/player_more_sheet.dart';
 import '../../../player/presentation/widgets/player_overlay_host.dart';
+import '../../../player/presentation/widgets/sleep_timer_indicator.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../tv/presentation/widgets/tv_back_coordinator.dart';
@@ -1028,6 +1029,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   ),
                 ),
               ),
+            const SleepTimerIndicator.button(
+              key: Key('station_sleep_timer_btn'),
+            ),
             if (isTvMode)
               IconButton(
                 key: const Key('station_refresh_btn'),

@@ -14,6 +14,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
+import '../../../player/presentation/widgets/sleep_timer_indicator.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
@@ -198,6 +199,10 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
                 children: [
                   const StationLiveBadge(compact: true),
                   const SizedBox(width: 6),
+                  SleepTimerIndicator.badge(
+                    key: const Key('station_mini_sleep_timer'),
+                    color: surface.fg(0.72),
+                  ),
                   Expanded(
                     child: Text(
                       track.artist,

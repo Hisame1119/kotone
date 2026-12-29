@@ -635,28 +635,218 @@ void main() {
     },
   );
 
-  test('sleep timer is cancelled by queue and autoplay index picks, '
-      'but not by natural completion into autoplay', () async {
-    final controller = container.read(playerControllerProvider.notifier);
-    await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
-    await _flushMicrotasks();
-    expect(container.read(playerControllerProvider).autoplayTracks, isNotEmpty);
+  group('sleep timer across track changes (#308)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
 
-    controller.setSleepTimer(const Duration(minutes: 5));
-    await controller.playQueueIndex(1);
-    await _flushMicrotasks();
-    var state = container.read(playerControllerProvider);
-    expect(state.currentTrack?.videoId, 'track_b');
-    expect(state.hasSleepTimer, isFalse);
+    /// Holds a start at its first wait (the download record of [videoId]).
+    (ProviderContainer, Completer<void>) gatedContainer(String videoId) {
+      final gate = Completer<void>();
+      final store = _GatedOfflineMediaStore()..getRecordGates[videoId] = gate;
+      final local = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(fakeOnlineChecker),
+          ytmInnerTubeClientProvider.overrideWithValue(fakeApi),
+          audioBackendProvider.overrideWithValue(mockBackend),
+          offlineMediaStoreProvider.overrideWithValue(store),
+          lyricsRepositoryProvider.overrideWithValue(
+            LyricsRepository(providers: [fakeLyrics]),
+          ),
+          lyricsTranslationServiceProvider.overrideWithValue(
+            _NoOpLyricsTranslationService(),
+          ),
+        ],
+      );
+      addTearDown(local.dispose);
+      return (local, gate);
+    }
 
-    controller.setSleepTimer(const Duration(minutes: 5));
-    await controller.playAutoplayIndex(0);
-    await _flushMicrotasks();
-    state = container.read(playerControllerProvider);
-    expect(state.currentTrack?.videoId, 'auto_c');
-    expect(state.hasSleepTimer, isFalse);
+    test('a timed timer survives every manual change', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.setSleepTimer(const Duration(minutes: 5));
+      final endsAt = read().sleepTimerEndsAt;
+      expect(endsAt, isNotNull);
+
+      Future<void> expectKept(String videoId) async {
+        await _flushMicrotasks();
+        expect(read().currentTrack?.videoId, videoId);
+        expect(read().sleepTimerEndsAt, endsAt);
+        expect(read().sleepTimerCancelNotice, 0);
+      }
+
+      await controller.skipToNext();
+      await expectKept('track_b');
+      await controller.skipToPrevious();
+      await expectKept('track_a');
+      await controller.playQueueIndex(1);
+      await expectKept('track_b');
+      mockBackend.simulateSkipPreviousRequest();
+      await expectKept('track_a');
+      mockBackend.simulateSkipNextRequest();
+      await expectKept('track_b');
+      await controller.playAutoplayIndex(0);
+      await expectKept('auto_c');
+      await controller.playTrack(fakeApi.trackA);
+      await expectKept('track_a');
+      controller.clearSleepTimer();
+    });
+
+    test('moving to another song cancels "end of track" and says so', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      final moves = <Future<void> Function()>[
+        controller.skipToNext,
+        controller.skipToPrevious,
+        () => controller.playQueueIndex(1),
+        () => controller.playAutoplayIndex(0),
+        () => controller.playTrack(fakeApi.trackA),
+      ];
+      for (final (i, move) in moves.indexed) {
+        controller.setSleepTimerAtTrackEnd();
+        await move();
+        await _flushMicrotasks();
+        expect(read().hasSleepTimer, isFalse, reason: 'move $i');
+        expect(read().sleepTimerCancelNotice, i + 1, reason: 'move $i');
+      }
+    });
+
+    test('next into autoplay by hand also cancels "end of track"', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      controller.setSleepTimerAtTrackEnd();
+      await controller.skipToNext();
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'auto_c');
+      expect(read().hasSleepTimer, isFalse);
+      expect(read().sleepTimerCancelNotice, 1);
+    });
+
+    test('"end of track" stays when previous only restarts the song', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      controller.setSleepTimerAtTrackEnd();
+      mockBackend.simulatePosition(20000);
+      await controller.skipToPrevious();
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_a');
+      expect(read().sleepTimerAtTrackEnd, isTrue);
+
+      // The natural end stops without a message.
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expect(read().hasSleepTimer, isFalse);
+      expect(read().isPlaying, isFalse);
+      expect(read().sleepTimerCancelNotice, 0);
+    });
+
+    test('running out while a song starts leaves it paused', () async {
+      final (local, gate) = gatedContainer('track_b');
+      final controller = local.read(playerControllerProvider.notifier);
+      PlayerQueueState state() => local.read(playerControllerProvider);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      final plays = mockBackend.playCallCount;
+
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      final skip = controller.skipToNext();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(state().hasSleepTimer, isFalse);
+      gate.complete();
+      await skip;
+      await _flushMicrotasks();
+
+      expect(state().currentTrack?.videoId, 'track_b');
+      expect(state().status, PlayerPlaybackStatus.paused);
+      expect(state().isLoadingStream, isFalse);
+      expect(mockBackend.playCallCount, plays);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(state().isPlaying, isTrue);
+      expect(state().currentTrack?.videoId, 'track_b');
+    });
+
+    test(
+      'running out while a downloaded song starts keeps it paused',
+      () async {
+        final (local, gate) = gatedContainer('track_b');
+        offlineStore =
+            local.read(offlineMediaStoreProvider) as InMemoryOfflineMediaStore;
+        await saveDownloaded(fakeApi.trackB, durationMs: 180000);
+        final controller = local.read(playerControllerProvider.notifier);
+        PlayerQueueState state() => local.read(playerControllerProvider);
+        await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+        await _flushMicrotasks();
+        final plays = mockBackend.playCallCount;
+
+        controller.setSleepTimer(const Duration(milliseconds: 20));
+        final skip = controller.skipToNext();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        gate.complete();
+        await skip;
+        await _flushMicrotasks();
+
+        expect(state().status, PlayerPlaybackStatus.paused);
+        expect(state().isLoadingStream, isFalse);
+        expect(mockBackend.lastEagerPlay, isFalse);
+        expect(mockBackend.playCallCount, plays);
+        await controller.togglePlayPause();
+        await _flushMicrotasks();
+        expect(state().isPlaying, isTrue);
+      },
+    );
+
+    test('running out while repeat-one rewinds does not replay', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
+      await _flushMicrotasks();
+      while (read().repeatMode != PlayerRepeatMode.one) {
+        controller.cycleRepeatMode();
+      }
+      final plays = mockBackend.playCallCount;
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      mockBackend.seekDelays.add(const Duration(milliseconds: 80));
+      mockBackend.simulateCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_a');
+      expect(read().isPlaying, isFalse);
+      expect(mockBackend.playCallCount, plays);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
+
+    test('running out while autoplay is fetched stays on the song', () async {
+      final controller = container.read(playerControllerProvider.notifier);
+      final fetch = fakeApi.autoplayCompleter = Completer<YtmWatchNextResult>();
+      await controller.playTrack(fakeApi.trackB, queue: [fakeApi.trackB]);
+      await _flushMicrotasks();
+
+      controller.setSleepTimer(const Duration(milliseconds: 20));
+      mockBackend.simulateCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      fetch.complete(
+        YtmWatchNextResult(queue: [fakeApi.trackB, fakeApi.trackA]),
+      );
+      await _flushMicrotasks();
+      expect(read().currentTrack?.videoId, 'track_b');
+      expect(read().isPlaying, isFalse);
+      expect(read().isLoadingStream, isFalse);
+
+      await controller.togglePlayPause();
+      await _flushMicrotasks();
+      expect(read().isPlaying, isTrue);
+    });
   });
-
   test('timed sleep timer survives natural completion into autoplay', () async {
     final controller = container.read(playerControllerProvider.notifier);
     await controller.playQueue([fakeApi.trackA, fakeApi.trackB]);
