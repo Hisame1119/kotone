@@ -2091,6 +2091,7 @@ class GeneralSettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final startupTab = ref.watch(startupTabProvider);
     final localeOption = ref.watch(appLocaleProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     final l10n = context.l10n;
     return SheetPage(
       pageKey: const Key('settings_general_page'),
@@ -2114,21 +2115,22 @@ class GeneralSettingsPage extends ConsumerWidget {
               onSelected: (option) =>
                   ref.read(appLocaleProvider.notifier).setLocaleOption(option),
             ),
-            SettingsSelectionTile<StartupTab>(
-              tileKeyName: 'settings_startup_tab_tile',
-              titleBuilder: (context) => context.l10n.settingsStartupTabTitle,
-              optionsBuilder: (context) => [
-                for (final tab in StartupTab.values)
-                  SettingsSelectionOption(
-                    value: tab,
-                    label: _startupTabLabel(context.l10n, tab),
-                    keyName: 'settings_startup_tab_${tab.storageValue}',
-                  ),
-              ],
-              selectedValue: startupTab,
-              onSelected: (tab) =>
-                  ref.read(startupTabProvider.notifier).setTab(tab),
-            ),
+            if (!isTvMode)
+              SettingsSelectionTile<StartupTab>(
+                tileKeyName: 'settings_startup_tab_tile',
+                titleBuilder: (context) => context.l10n.settingsStartupTabTitle,
+                optionsBuilder: (context) => [
+                  for (final tab in StartupTab.values)
+                    SettingsSelectionOption(
+                      value: tab,
+                      label: _startupTabLabel(context.l10n, tab),
+                      keyName: 'settings_startup_tab_${tab.storageValue}',
+                    ),
+                ],
+                selectedValue: startupTab,
+                onSelected: (tab) =>
+                    ref.read(startupTabProvider.notifier).setTab(tab),
+              ),
           ],
         ),
         SettingsGroup(

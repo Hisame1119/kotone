@@ -21,6 +21,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
@@ -47,6 +48,7 @@ import 'package:ytm_lyrics_ios/features/ytm/presentation/providers/ytm_providers
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/home_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/library_screen.dart';
 import 'package:ytm_lyrics_ios/features/ytm/presentation/screens/search_screen.dart';
+import 'package:ytm_lyrics_ios/features/ytm/presentation/widgets/ytm_track_tile.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
 const _tvStation1 = YtmTrack(
@@ -388,14 +390,22 @@ void main() {
           'tv_rail_station',
         );
 
-        // Escape on side rail opens showAppConfirmDialog exit dialog.
+        // Escape on side rail opens showAppConfirmDialog exit dialog with Cancel autofocused (L4).
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.byKey(const Key('tv_exit_confirm_btn')), findsOneWidget);
+        final confirmIconOrText = find.descendant(
+          of: find.byKey(const Key('tv_exit_confirm_btn')),
+          matching: find.byType(Text),
+        );
+        final confirmFocused = Focus.of(tester.element(confirmIconOrText.first))
+            .hasFocus;
+        expect(confirmFocused, isFalse);
+        expect(FocusManager.instance.primaryFocus, isNotNull);
 
-        // Escape again dismisses the root exit dialog.
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        // Select activates autofocused Cancel and dismisses exit dialog safely.
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.byKey(const Key('tv_exit_confirm_btn')), findsNothing);
@@ -403,7 +413,7 @@ void main() {
     );
 
     testWidgets(
-      'StationScreen fixed prev/next controls retain focus on continuous skip and Back closes wide comment sheet before expanding rail',
+      'StationScreen fixed prev/next and play/pause/retry controls work via D-pad and Back closes wide comment sheet before expanding rail',
       (tester) async {
         final container = await pumpUnifiedTvApp(
           tester,
@@ -415,7 +425,19 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.byKey(const Key('station_refresh_btn')), findsOneWidget);
         expect(find.byKey(const Key('station_prev_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_tv_play_pause_btn')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('station_next_btn')), findsOneWidget);
+
+        // Toggle pause and resume via TV play/pause button (H1).
+        await tester.tap(find.byKey(const Key('station_tv_play_pause_btn')));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(container.read(stationControllerProvider).isPlaying, isFalse);
+        await tester.tap(find.byKey(const Key('station_tv_play_pause_btn')));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(container.read(stationControllerProvider).isPlaying, isTrue);
 
         // Focus station_next_btn and press Select twice -> station index advances 0 -> 1 -> 2
         // without losing focus even though PageView changes pages.
@@ -513,25 +535,47 @@ void main() {
         expect(miniRect.width, closeTo(expectedMini.width, 1.5));
         expect(miniRect.bottom, closeTo(expectedMini.bottom, 1.5));
 
-        // Move focus into mini player directly via shared FocusNode (same target as Down boundary)
-        // and verify TvFocusSurface draws a foreground 3dp accent border.
-        container.read(tvMiniPlayerFocusNodeProvider).requestFocus();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 80));
-        final miniSurfaceContainer = tester.widget<Container>(
+        // Let HomeScreen's shelf transition settle before traversing via arrowDown.
+        await tester.pump(const Duration(milliseconds: 400));
+
+        // Navigate down from main content boundary via real arrowDown key events
+        // until focus lands on the mini player, then verify arrowUp restores content focus (L7).
+        for (var i = 0; i < 12; i++) {
+          if (container.read(tvMiniPlayerFocusNodeProvider).hasFocus) break;
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+        expect(container.read(tvMiniPlayerFocusNodeProvider).hasFocus, isTrue);
+
+        // Verify TvFocusSurface draws a foreground 3dp accent border when focused.
+        final miniSurfaceBox = tester.widget<DecoratedBox>(
           find
               .descendant(
                 of: find.byKey(const Key('overlay_mini_player')),
                 matching: find.byWidgetPredicate(
                   (w) =>
-                      w is Container && w.foregroundDecoration is BoxDecoration,
+                      w is DecoratedBox &&
+                      w.position == DecorationPosition.foreground &&
+                      w.decoration is BoxDecoration &&
+                      (w.decoration as BoxDecoration).border != null,
                 ),
               )
               .first,
         );
-        final fgDeco =
-            miniSurfaceContainer.foregroundDecoration! as BoxDecoration;
+        final fgDeco = miniSurfaceBox.decoration as BoxDecoration;
         expect(fgDeco.border, isNotNull);
+
+        // ArrowUp from mini player returns focus cleanly to the remembered content
+        // node, and arrowDown returns right back to the mini player.
+        final rememberedNode = container.read(tvMiniPlayerReturnFocusProvider);
+        expect(rememberedNode, isNotNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(container.read(tvMiniPlayerFocusNodeProvider).hasFocus, isFalse);
+        expect(FocusManager.instance.primaryFocus, same(rememberedNode));
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(container.read(tvMiniPlayerFocusNodeProvider).hasFocus, isTrue);
 
         // Activate mini player with Select -> expands FullScreenPlayerScreen.
         await tester.sendKeyEvent(LogicalKeyboardKey.select);
@@ -549,7 +593,7 @@ void main() {
         );
         expect(fullPlayerRect, const Rect.fromLTWH(0, 0, 960, 540));
 
-        // Scrub bar supports D-pad Left/Right +/-10s seek.
+        // Scrub bar supports D-pad Left/Right +/-10s seek including key repeat (L5).
         final scrubGestureFinder = find.descendant(
           of: find.byKey(const Key('player_capsule_scrub_bar')),
           matching: find.byType(GestureDetector),
@@ -559,11 +603,15 @@ void main() {
         await tester.pump();
         await tester.pump();
         final beforePos = container.read(playerPositionNotifierProvider).value;
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump(const Duration(milliseconds: 80));
         expect(
           container.read(playerPositionNotifierProvider).value,
-          greaterThanOrEqualTo(beforePos + 9000),
+          greaterThanOrEqualTo(beforePos + 19000),
         );
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
         await tester.pump(const Duration(milliseconds: 80));
@@ -610,6 +658,112 @@ void main() {
           ),
         );
         expect(scrimOpacity.opacity, 0.0);
+
+        // Pressing Left at the start edge of Library content always focuses the active tab's rail item (L6).
+        container.read(appRouterProvider).go('/library');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(container.read(tvNavRailExpandedProvider), isFalse);
+        for (var i = 0; i < 6; i++) {
+          if (container.read(tvNavRailExpandedProvider)) break;
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await tester.pump(const Duration(milliseconds: 120));
+        }
+        expect(container.read(tvNavRailExpandedProvider), isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'tv_rail_library',
+        );
+      },
+    );
+
+    testWidgets(
+      'TV rail Now Playing respects playbackOwnerProvider (M4), Search TextField keeps mid-text cursor on Left (M1), and YtmTrackTile more button is D-pad reachable (M3)',
+      (tester) async {
+        final backend = MockAudioBackend();
+        final container = await pumpUnifiedTvApp(
+          tester,
+          size: const Size(960, 540),
+          audioBackend: backend,
+        );
+
+        // Load a song, then start station so station owns playback while a paused song exists.
+        await container
+            .read(playerControllerProvider.notifier)
+            .playTrack(_tvSong, queue: const [_tvSong]);
+        await tester.pump(const Duration(milliseconds: 150));
+        await container
+            .read(stationControllerProvider.notifier)
+            .ensurePlayingCurrent();
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(container.read(playbackOwnerProvider), PlaybackOwner.station);
+
+        // Move to Home so both station and song mini-players are mounted, then open rail.
+        container.read(appRouterProvider).go('/home');
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('station_mini_player')), findsOneWidget);
+        expect(find.byKey(const Key('mini_player_active')), findsOneWidget);
+
+        // Activate Now Playing on rail -> navigates to /station instead of expanding song player.
+        await tester.tap(find.byKey(const Key('tv_rail_now_playing')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          container.read(playerOverlayControllerProvider).isExpanded,
+          isFalse,
+        );
+        expect(find.byType(StationScreen), findsOneWidget);
+
+        // Verify SearchScreen TextField keeps focus on arrowLeft when cursor is mid-text (M1).
+        container.read(appRouterProvider).go('/search');
+        await tester.pump(const Duration(milliseconds: 200));
+        final textField = tester.widget<TextField>(
+          find.byType(TextField).first,
+        );
+        textField.focusNode!.requestFocus();
+        await tester.pump();
+        textField.controller!.value = const TextEditingValue(
+          text: 'hello',
+          selection: TextSelection.collapsed(offset: 3),
+        );
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(textField.focusNode!.hasFocus, isTrue);
+        expect(container.read(tvNavRailExpandedProvider), isFalse);
+
+        // Verify YtmTrackTile sibling more button is reachable via arrowRight on TV (M3).
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [isTvModeProvider.overrideWithValue(true)],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const TvInputHost(
+                child: Scaffold(body: YtmTrackTile(track: _tvSong)),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final tileTitleFinder = find.text(_tvSong.title);
+        expect(tileTitleFinder, findsOneWidget);
+        Focus.of(tester.element(tileTitleFinder)).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 80));
+        final moreBtnFinder = find.byKey(
+          Key('ytm_track_more_btn_${_tvSong.videoId}'),
+        );
+        expect(moreBtnFinder, findsOneWidget);
+        final moreIconFinder = find.descendant(
+          of: moreBtnFinder,
+          matching: find.byIcon(Icons.more_vert_rounded),
+        );
+        expect(Focus.of(tester.element(moreIconFinder)).hasFocus, isTrue);
       },
     );
 
@@ -746,6 +900,26 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('settings_landscape_layout_switch')),
+          findsNothing,
+        );
+
+        // TV GeneralSettingsPage hides startup tab selector (L2).
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('tv_general_settings_scope'),
+            overrides: [isTvModeProvider.overrideWithValue(true)],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: const Scaffold(body: GeneralSettingsPage()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('settings_startup_tab_tile')),
           findsNothing,
         );
 

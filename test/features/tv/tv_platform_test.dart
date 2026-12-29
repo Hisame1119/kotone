@@ -444,5 +444,50 @@ void main() {
         ),
       );
     });
+
+    test(
+      'computeMiniContainerRect mirrors collapsed nav inset in RTL for mobile',
+      () {
+        const viewport = Size(390, 844);
+        const safe = EdgeInsets.only(bottom: 34);
+        const expectedCollapse =
+            PlayerArtworkLayout.floatingNavHeight +
+            PlayerArtworkLayout.collapsedNavGap;
+        final ltrBox = PlayerArtworkLayout.computeMiniContainerRect(
+          viewportSize: viewport,
+          safePadding: safe,
+          isMainTabRoute: true,
+          navCollapsed: true,
+          textDirection: TextDirection.ltr,
+        );
+        final rtlBox = PlayerArtworkLayout.computeMiniContainerRect(
+          viewportSize: viewport,
+          safePadding: safe,
+          isMainTabRoute: true,
+          navCollapsed: true,
+          textDirection: TextDirection.rtl,
+        );
+        expect(ltrBox.width, closeTo(rtlBox.width, 0.01));
+        // LTR leaves the collapsed nav space on the left; RTL leaves it on the right.
+        expect(
+          ltrBox.left,
+          closeTo(
+            PlayerArtworkLayout.floatingHorizontalMargin + expectedCollapse,
+            0.01,
+          ),
+        );
+        expect(
+          rtlBox.left,
+          closeTo(PlayerArtworkLayout.floatingHorizontalMargin, 0.01),
+        );
+        expect(
+          viewport.width - rtlBox.right,
+          closeTo(
+            PlayerArtworkLayout.floatingHorizontalMargin + expectedCollapse,
+            0.01,
+          ),
+        );
+      },
+    );
   });
 }

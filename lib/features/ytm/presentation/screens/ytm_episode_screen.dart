@@ -19,6 +19,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
@@ -352,15 +353,20 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     BuildContext context,
     String name,
     Future<void> Function() open,
-  ) => MinTapTarget(
-    key: Key('episode_artist_$name'),
-    semanticLabel: name,
-    onTap: () => unawaited(open()),
-    child: Text(
-      name,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: context.kotoneTheme.foreground,
-        fontWeight: FontWeight.w700,
+  ) => TvFocusSurface(
+    ownsFocus: true,
+    borderRadius: BorderRadius.circular(10),
+    onActivate: () => unawaited(open()),
+    child: MinTapTarget(
+      key: Key('episode_artist_$name'),
+      semanticLabel: name,
+      onTap: () => unawaited(open()),
+      child: Text(
+        name,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: context.kotoneTheme.foreground,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     ),
   );

@@ -6468,7 +6468,9 @@ class PlayerCapsuleScrubBar extends StatelessWidget {
             ownsFocus: true,
             borderRadius: resolvedRadius,
             onKeyEvent: (node, event) {
-              if (event is! KeyDownEvent) return KeyEventResult.ignored;
+              if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                return KeyEventResult.ignored;
+              }
               // Time direction is always LTR even in RTL locales:
               // Left = rewind 10s, Right = forward 10s.
               if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {

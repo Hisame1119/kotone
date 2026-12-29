@@ -100,7 +100,9 @@ class PlayerArtworkLayout {
         ? (floatingNavHeight + collapsedNavGap)
         : 0.0;
     final effectiveWidth = math.max(0.0, pillWidth - collapseInset);
-    final left = baseLeft + collapseInset;
+    final left = textDirection == TextDirection.rtl
+        ? baseLeft
+        : baseLeft + collapseInset;
     final bottom = computeMiniBottom(
       safePadding: safePadding,
       isMainTabRoute: isMainTabRoute && !navCollapsed,

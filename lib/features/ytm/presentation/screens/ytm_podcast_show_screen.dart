@@ -18,6 +18,7 @@ import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_podcast_parser.dart';
@@ -740,21 +741,32 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                 ),
               ],
               for (final artist in artists)
-                MinTapTarget(
-                  key: Key('podcast_artist_${artist.name}'),
-                  semanticLabel: artist.name,
-                  onTap: () => unawaited(
+                TvFocusSurface(
+                  ownsFocus: true,
+                  borderRadius: BorderRadius.circular(10),
+                  onActivate: () => unawaited(
                     showYtmArtist(
                       context,
                       browseId: artist.browseId!,
                       name: artist.name,
                     ),
                   ),
-                  child: Text(
-                    artist.name,
-                    style: muted?.copyWith(
-                      color: surface.foreground,
-                      fontWeight: FontWeight.w700,
+                  child: MinTapTarget(
+                    key: Key('podcast_artist_${artist.name}'),
+                    semanticLabel: artist.name,
+                    onTap: () => unawaited(
+                      showYtmArtist(
+                        context,
+                        browseId: artist.browseId!,
+                        name: artist.name,
+                      ),
+                    ),
+                    child: Text(
+                      artist.name,
+                      style: muted?.copyWith(
+                        color: surface.foreground,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -892,27 +904,32 @@ class _ControlChip extends StatelessWidget {
     final surface = context.kotoneTheme;
     final active = selected ?? false;
     final color = active ? surface.scaffoldBg : surface.foreground;
-    return MinTapTarget(
-      semanticLabel: semanticLabel ?? label,
-      selected: selected,
-      onTap: onTap,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: active ? surface.foreground : surface.fill(0.12),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge
-                    ?.copyWith(color: color),
-              ),
-              if (trailing != null) Icon(trailing, size: 18, color: color),
-            ],
+    return TvFocusSurface(
+      ownsFocus: true,
+      borderRadius: BorderRadius.circular(10),
+      onActivate: onTap,
+      child: MinTapTarget(
+        semanticLabel: semanticLabel ?? label,
+        selected: selected,
+        onTap: onTap,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: active ? surface.foreground : surface.fill(0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: color),
+                ),
+                if (trailing != null) Icon(trailing, size: 18, color: color),
+              ],
+            ),
           ),
         ),
       ),

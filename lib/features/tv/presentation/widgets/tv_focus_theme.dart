@@ -15,10 +15,18 @@ const double kTvOverscanHorizontal = 24.0;
 /// [TvInputHost] while keeping full-bleed backgrounds edge-to-edge.
 const double kTvOverscanVertical = 14.0;
 
-/// Shared [FocusNode] for the active TV mini player so content boundaries can
+/// Shared [FocusNode] for the song TV mini player so content boundaries can
 /// hand focus directly to the mini player on Down and return on Up.
 final tvMiniPlayerFocusNodeProvider = Provider<FocusNode>((ref) {
   final node = FocusNode(debugLabel: 'tv_mini_player');
+  ref.onDispose(node.dispose);
+  return node;
+});
+
+/// Shared [FocusNode] for the station TV mini player so both single and
+/// dual-stacked mini-player layouts remain D-pad reachable.
+final tvStationMiniPlayerFocusNodeProvider = Provider<FocusNode>((ref) {
+  final node = FocusNode(debugLabel: 'tv_station_mini_player');
   ref.onDispose(node.dispose);
   return node;
 });
@@ -209,13 +217,17 @@ class _TvFocusSurfaceState extends ConsumerState<TvFocusSurface> {
     if (!isTvMode) return widget.child;
 
     final surface = context.kotoneTheme;
-    final decorated = Container(
-      foregroundDecoration: _focused
+    // Always keep DecoratedBox in the tree (never toggle Container's
+    // foregroundDecoration between non-null and null) so focus changes never
+    // unmount/remount child widgets or destroy their FocusNodes.
+    final decorated = DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: _focused
           ? BoxDecoration(
               borderRadius: widget.borderRadius,
               border: Border.all(color: surface.accent, width: 3.0),
             )
-          : null,
+          : const BoxDecoration(),
       child: widget.child,
     );
 

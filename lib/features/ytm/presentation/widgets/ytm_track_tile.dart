@@ -7,6 +7,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
@@ -128,153 +129,205 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
           : Icons.music_note_rounded,
     );
 
+    final isTvMode = ref.watch(isTvModeProvider);
+    final splitTrailingForTv =
+        isTvMode && widget.trailingWidget == null && track.isPlayable;
+
+    final onTapAction = track.isEpisode && !widget.playEpisodesDirectly
+        ? () => unawaited(showYtmEpisode(context, track))
+        : widget.onTap ?? () => _handleDefaultTap(context, subtitleText);
+    final onLongPressAction =
+        widget.openMenuOnLongPress &&
+            (track.isPlayable ||
+                (track.isCollection &&
+                    (track.browseId?.trim().isNotEmpty ?? false)))
+        ? () => unawaited(
+            showYtmItemMenu(
+              context,
+              ref,
+              track,
+              onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
+            ),
+          )
+        : null;
+
+    Widget buildMoreButton() => Builder(
+      builder: (buttonContext) => IconButton(
+        key: Key('ytm_track_more_btn_${track.videoId}'),
+        icon: Icon(Icons.more_vert_rounded, color: surface.fg(0.68)),
+        tooltip: context.l10n.commonMenu,
+        onPressed: () => unawaited(
+          showYtmTrackMenu(
+            buttonContext,
+            ref,
+            track,
+            onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
+          ),
+        ),
+      ),
+    );
+
+    final mainContentRow = Row(
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            KeyedSubtree(key: _artworkKey, child: artwork),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: isPlaying ? 1.0 : 0.0,
+                  duration: AppMotion.fast,
+                  curve: AppMotion.standard,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.56),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      Icons.graphic_eq_rounded,
+                      color: surface.accent,
+                      size: 24,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedDefaultTextStyle(
+                duration: AppMotion.fast,
+                curve: AppMotion.standard,
+                style:
+                    (Theme.of(context).textTheme.bodyLarge ?? const TextStyle())
+                        .copyWith(
+                          fontWeight: isPlaying
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: isPlaying
+                              ? surface.accent
+                              : surface.foreground,
+                        ),
+                child: Text(
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (subtitleText.isNotEmpty || isDownloaded || isDownloading) ...[
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    if (isDownloaded) ...[
+                      Icon(
+                        Icons.download_done_rounded,
+                        size: 13,
+                        color: surface.isDark
+                            ? const Color(0xFF4ADE80)
+                            : const Color(0xFF15803D),
+                      ),
+                      const SizedBox(width: 4),
+                    ] else if (isDownloading) ...[
+                      SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          value: downloadTask.progress > 0.02
+                              ? downloadTask.progress
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    if (subtitleText.isNotEmpty)
+                      Expanded(
+                        child: Text(
+                          subtitleText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: surface.fg(0.65)),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (!splitTrailingForTv) ...[
+          if (widget.trailingWidget != null)
+            widget.trailingWidget!
+          else if (track.isPlayable)
+            buildMoreButton()
+          else if (track.isCollection)
+            Icon(Icons.chevron_right_rounded, color: surface.fg(0.54)),
+        ],
+      ],
+    );
+
+    if (splitTrailingForTv) {
+      final direction = Directionality.of(context);
+      final isRtl = direction == TextDirection.rtl;
+      final resolvedPadding = widget.contentPadding.resolve(direction);
+      final startPad = isRtl ? resolvedPadding.right : resolvedPadding.left;
+      final endPad = isRtl ? resolvedPadding.left : resolvedPadding.right;
+      return Opacity(
+        opacity: widget.dimmed ? 0.4 : 1.0,
+        child: Padding(
+          padding: EdgeInsets.only(
+            top: resolvedPadding.top,
+            bottom: resolvedPadding.bottom,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TvFocusSurface(
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    onTap: onTapAction,
+                    onLongPress: onLongPressAction,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: startPad,
+                        end: 8,
+                        top: 4,
+                        bottom: 4,
+                      ),
+                      child: mainContentRow,
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsetsDirectional.only(end: endPad),
+                child: buildMoreButton(),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return TvFocusSurface(
       borderRadius: BorderRadius.circular(10),
       child: InkWell(
-        onTap: track.isEpisode && !widget.playEpisodesDirectly
-            ? () => unawaited(showYtmEpisode(context, track))
-            : widget.onTap ?? () => _handleDefaultTap(context, subtitleText),
-        onLongPress:
-            widget.openMenuOnLongPress &&
-                (track.isPlayable ||
-                    (track.isCollection &&
-                        (track.browseId?.trim().isNotEmpty ?? false)))
-            ? () => unawaited(
-                showYtmItemMenu(
-                  context,
-                  ref,
-                  track,
-                  onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
-                ),
-              )
-            : null,
+        onTap: onTapAction,
+        onLongPress: onLongPressAction,
         borderRadius: BorderRadius.circular(10),
         child: Padding(
           padding: widget.contentPadding,
           child: Opacity(
             opacity: widget.dimmed ? 0.4 : 1.0,
-            child: Row(
-              children: [
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    KeyedSubtree(key: _artworkKey, child: artwork),
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: AnimatedOpacity(
-                          opacity: isPlaying ? 1.0 : 0.0,
-                          duration: AppMotion.fast,
-                          curve: AppMotion.standard,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.56),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(
-                              Icons.graphic_eq_rounded,
-                              color: surface.accent,
-                              size: 24,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AnimatedDefaultTextStyle(
-                        duration: AppMotion.fast,
-                        curve: AppMotion.standard,
-                        style:
-                            (Theme.of(context).textTheme.bodyLarge ??
-                                    const TextStyle())
-                                .copyWith(
-                                  fontWeight: isPlaying
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: isPlaying
-                                      ? surface.accent
-                                      : surface.foreground,
-                                ),
-                        child: Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (subtitleText.isNotEmpty ||
-                          isDownloaded ||
-                          isDownloading) ...[
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            if (isDownloaded) ...[
-                              Icon(
-                                Icons.download_done_rounded,
-                                size: 13,
-                                color: surface.isDark
-                                    ? const Color(0xFF4ADE80)
-                                    : const Color(0xFF15803D),
-                              ),
-                              const SizedBox(width: 4),
-                            ] else if (isDownloading) ...[
-                              SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                  value: downloadTask.progress > 0.02
-                                      ? downloadTask.progress
-                                      : null,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                            ],
-                            if (subtitleText.isNotEmpty)
-                              Expanded(
-                                child: Text(
-                                  subtitleText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(color: surface.fg(0.65)),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (widget.trailingWidget != null)
-                  widget.trailingWidget!
-                else if (track.isPlayable)
-                  Builder(
-                    builder: (buttonContext) => IconButton(
-                      icon: Icon(
-                        Icons.more_vert_rounded,
-                        color: surface.fg(0.68),
-                      ),
-                      tooltip: context.l10n.commonMenu,
-                      onPressed: () => unawaited(
-                        showYtmTrackMenu(
-                          buttonContext,
-                          ref,
-                          track,
-                          onRemoveFromPlaylist: widget.onRemoveFromPlaylist,
-                        ),
-                      ),
-                    ),
-                  )
-                else if (track.isCollection)
-                  Icon(Icons.chevron_right_rounded, color: surface.fg(0.54)),
-              ],
-            ),
+            child: mainContentRow,
           ),
         ),
       ),

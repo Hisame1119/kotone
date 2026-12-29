@@ -1040,15 +1040,22 @@ class _StationScreenState extends ConsumerState<StationScreen>
         );
       },
     );
-    if (!isTvMode || state.items.length <= 1) {
+    if (!isTvMode || state.items.isEmpty) {
       return pager;
     }
 
     final l10n = context.l10n;
-    final hasPrev = state.index > 0;
-    final hasNext = state.index < state.items.length - 1;
-    // Keep TV prev/next controls outside PageView so repeated skipping never
-    // destroys the focused button.
+    final hasMultiple = state.items.length > 1;
+    final hasPrev = hasMultiple && state.index > 0;
+    final hasNext = hasMultiple && state.index < state.items.length - 1;
+    final currentLoaded = state.loadedVideoId == state.current?.videoId;
+    final isLoading =
+        currentLoaded && state.status == StationPlaybackStatus.loading;
+    final hasError =
+        currentLoaded && state.status == StationPlaybackStatus.error;
+    final isPlaying = currentLoaded && state.isPlaying;
+    // Keep TV transport controls outside PageView so repeated skipping never
+    // destroys the focused button and Play/Pause/Retry stays D-pad reachable.
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -1060,7 +1067,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
           child: Directionality(
             textDirection: TextDirection.ltr,
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 IconButton(
                   key: const Key('station_prev_btn'),
@@ -1088,6 +1095,43 @@ class _StationScreenState extends ConsumerState<StationScreen>
                         : Colors.white.withValues(alpha: 0.32),
                   ),
                 ),
+                const SizedBox(width: 16),
+                IconButton(
+                  key: const Key('station_tv_play_pause_btn'),
+                  tooltip: hasError
+                      ? l10n.commonRetry
+                      : isPlaying
+                      ? l10n.commonPause
+                      : l10n.commonPlay,
+                  constraints: kMinTapTargetConstraints,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.22),
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: () => unawaited(
+                    ref
+                        .read(stationControllerProvider.notifier)
+                        .togglePlayPause(),
+                  ),
+                  icon: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          hasError
+                              ? Icons.refresh_rounded
+                              : isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                        ),
+                ),
+                const SizedBox(width: 16),
                 IconButton(
                   key: const Key('station_next_btn'),
                   focusNode: _nextStationFocusNode,

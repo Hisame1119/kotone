@@ -6,6 +6,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
@@ -156,15 +157,23 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
     });
   }
 
-  void _activateNowPlaying({required bool hasSong}) {
-    if (hasSong) {
-      ref.read(playerOverlayControllerProvider).expand();
+  void _activateNowPlaying({
+    required bool hasSong,
+    required bool hasStation,
+    required PlaybackOwner owner,
+  }) {
+    final preferStation =
+        hasStation && (owner == PlaybackOwner.station || !hasSong);
+    if (preferStation) {
+      widget.onSelectTab(TvRailDestination.station.tabIndex);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onMoveFocusToContent();
+      });
       return;
     }
-    widget.onSelectTab(TvRailDestination.station.tabIndex);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onMoveFocusToContent();
-    });
+    if (hasSong) {
+      ref.read(playerOverlayControllerProvider).expand();
+    }
   }
 
   @override
@@ -180,6 +189,7 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
     final hasStation = ref.watch(
       stationControllerProvider.select((s) => s.isActive),
     );
+    final playbackOwner = ref.watch(playbackOwnerProvider);
     final hasActivePlayback = hasSong || hasStation;
     final pkgInfo = ref.watch(packageInfoProvider).asData?.value;
 
@@ -311,8 +321,11 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
                               icon: Icons.graphic_eq_rounded,
                               label: l10n.tvNavNowPlaying,
                               showAccentDot: true,
-                              onPressed: () =>
-                                  _activateNowPlaying(hasSong: hasSong),
+                              onPressed: () => _activateNowPlaying(
+                                hasSong: hasSong,
+                                hasStation: hasStation,
+                                owner: playbackOwner,
+                              ),
                             ),
                           ],
                         ],

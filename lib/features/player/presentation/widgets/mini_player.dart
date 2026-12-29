@@ -468,9 +468,19 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          final stationNode = ref.read(tvStationMiniPlayerFocusNodeProvider);
+          if (stationNode.context != null &&
+              stationNode.context!.mounted &&
+              stationNode.parent != null &&
+              stationNode.canRequestFocus) {
+            stationNode.requestFocus();
+            return KeyEventResult.handled;
+          }
           final target = ref.read(tvMiniPlayerReturnFocusProvider);
           if (target != null &&
               target.context != null &&
+              target.context!.mounted &&
+              target.parent != null &&
               target.canRequestFocus) {
             target.requestFocus();
             return KeyEventResult.handled;

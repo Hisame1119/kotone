@@ -492,7 +492,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                     ref
                         .read(tvMiniPlayerReturnFocusProvider.notifier)
                         .remember(primary);
-                    ref.read(tvMiniPlayerFocusNodeProvider).requestFocus();
+                    final targetNode = (stationActive && !onStationPage)
+                        ? ref.read(tvStationMiniPlayerFocusNodeProvider)
+                        : ref.read(tvMiniPlayerFocusNodeProvider);
+                    targetNode.requestFocus();
                   }
                   return KeyEventResult.handled;
                 },
@@ -641,7 +644,6 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       child: StationMiniPlayer(
                         enableBlur: miniAlpha >= 0.99,
                         onExitingChanged: _setStationExiting,
-                        attachTvFocusNode: stationAlone,
                       ),
                     ),
                   if (currentTrack != null && progress > 0.0)

@@ -46,7 +46,6 @@ class StationMiniPlayer extends ConsumerStatefulWidget {
     super.key,
     this.enableBlur = true,
     this.onExitingChanged,
-    this.attachTvFocusNode = true,
   });
 
   final bool enableBlur;
@@ -54,11 +53,6 @@ class StationMiniPlayer extends ConsumerStatefulWidget {
   /// True while the swipe-dismiss slide-out animation is running so the host
   /// keeps the widget mounted until the slide finishes.
   final ValueChanged<bool>? onExitingChanged;
-
-  /// Whether to attach [tvMiniPlayerFocusNodeProvider] in TV mode. When both
-  /// the song and station mini-players are visible simultaneously, the song
-  /// mini-player owns the shared focus node and this flag is set to false.
-  final bool attachTvFocusNode;
 
   @override
   ConsumerState<StationMiniPlayer> createState() => _StationMiniPlayerState();
@@ -165,6 +159,65 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
       GoRouter.of(context).go('/station');
     }
 
+    final infoRow = Row(
+      children: [
+        SizedBox.square(
+          dimension: PlayerArtworkLayout.miniArtworkSize,
+          child: VideoThumbnail(
+            key: const Key('station_mini_player_video'),
+            active: showVideoThumbnail,
+            enabled: showVideoThumbnail,
+            borderRadius: BorderRadius.circular(10),
+            fallback: YtmArtwork(
+              artworkUrl: track.artworkUrl,
+              size: PlayerArtworkLayout.miniArtworkSize,
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  color: surface.foreground,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  const StationLiveBadge(compact: true),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      track.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.2,
+                        color: surface.fg(0.66),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
     final bar = GestureDetector(
       key: const Key('station_mini_player'),
       behavior: HitTestBehavior.opaque,
@@ -192,59 +245,18 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
             ),
             child: Row(
               children: [
-                SizedBox.square(
-                  dimension: PlayerArtworkLayout.miniArtworkSize,
-                  child: VideoThumbnail(
-                    key: const Key('station_mini_player_video'),
-                    active: showVideoThumbnail,
-                    enabled: showVideoThumbnail,
-                    borderRadius: BorderRadius.circular(10),
-                    fallback: YtmArtwork(
-                      artworkUrl: track.artworkUrl,
-                      size: PlayerArtworkLayout.miniArtworkSize,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                          color: surface.foreground,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          const StationLiveBadge(compact: true),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.2,
-                                color: surface.fg(0.66),
-                              ),
-                            ),
+                  child: isTvMode
+                      ? TvFocusSurface(
+                          ownsFocus: true,
+                          focusNode: ref.watch(
+                            tvStationMiniPlayerFocusNodeProvider,
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                          borderRadius: BorderRadius.circular(999),
+                          onActivate: openStation,
+                          child: infoRow,
+                        )
+                      : infoRow,
                 ),
                 TactileScaleTap(
                   pressedScale: 0.90,
@@ -316,25 +328,33 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
 
     if (!isTvMode) return animatedBar;
 
-    return TvFocusSurface(
-      ownsFocus: true,
-      focusNode: widget.attachTvFocusNode
-          ? ref.watch(tvMiniPlayerFocusNodeProvider)
-          : null,
-      borderRadius: BorderRadius.circular(999),
-      onActivate: openStation,
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
       onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.arrowUp) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
           final target = ref.read(tvMiniPlayerReturnFocusProvider);
           if (target != null &&
               target.context != null &&
+              target.context!.mounted &&
+              target.parent != null &&
               target.canRequestFocus) {
             target.requestFocus();
             return KeyEventResult.handled;
           }
           node.focusInDirection(TraversalDirection.up);
           return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          final songNode = ref.read(tvMiniPlayerFocusNodeProvider);
+          if (songNode.context != null &&
+              songNode.context!.mounted &&
+              songNode.parent != null &&
+              songNode.canRequestFocus) {
+            songNode.requestFocus();
+            return KeyEventResult.handled;
+          }
         }
         return KeyEventResult.ignored;
       },

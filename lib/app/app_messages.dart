@@ -634,6 +634,7 @@ Future<bool> showAppConfirmDialog(
   bool destructive = false,
   Key? confirmButtonKey,
   bool useRootNavigator = true,
+  bool autofocusCancel = false,
 }) async {
   final confirmed = await showDialog<bool>(
     context: context,
@@ -647,6 +648,7 @@ Future<bool> showAppConfirmDialog(
         content: Text(message),
         actions: [
           TextButton(
+            autofocus: autofocusCancel,
             style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: Text(effectiveCancel),

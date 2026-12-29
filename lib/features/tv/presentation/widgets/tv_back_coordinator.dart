@@ -136,6 +136,7 @@ class TvBackCoordinator {
           message: l10n.tvExitDialogMessage,
           confirmLabel: l10n.tvExitConfirm,
           confirmButtonKey: const Key('tv_exit_confirm_btn'),
+          autofocusCancel: true,
         );
         if (confirmed) {
           await SystemNavigator.pop();

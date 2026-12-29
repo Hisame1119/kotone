@@ -71,9 +71,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     debugLabel: 'tv_rail_group',
     skipTraversal: true,
   );
-  final FocusNode _tvContentFocusGroupNode = FocusNode(
-    debugLabel: 'tv_content_group',
-    skipTraversal: true,
+  final FocusScopeNode _tvContentFocusGroupNode = FocusScopeNode(
+    debugLabel: 'tv_content_scope',
   );
   late final Map<TvRailDestination, FocusNode> _tvRailDestinationNodes = {
     for (final dest in TvRailDestination.values)
@@ -199,7 +198,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (primary == null) return KeyEventResult.ignored;
     // Allow editable text fields to handle cursor movement before escaping to
     // the rail (SearchScreen handles offset-0 escape explicitly).
-    if (primary.context?.widget is EditableText) {
+    if (primary.context?.findAncestorStateOfType<EditableTextState>() != null ||
+        primary.context?.widget is EditableText) {
       return KeyEventResult.ignored;
     }
     final dir = isRtl ? TraversalDirection.right : TraversalDirection.left;
@@ -346,10 +346,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                     context: context,
                     removeLeft: !isRtl,
                     removeRight: isRtl,
-                    child: Focus(
-                      focusNode: _tvContentFocusGroupNode,
-                      skipTraversal: true,
-                      canRequestFocus: false,
+                    child: FocusScope(
+                      node: _tvContentFocusGroupNode,
                       onKeyEvent: _handleTvContentKeyEvent,
                       child: IndexedStack(
                         key: const Key('tv_app_shell_indexed_stack'),
