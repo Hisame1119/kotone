@@ -167,7 +167,7 @@ void main() {
       expect(inControl(find.text('+10 ms')), findsOneWidget);
       expect(
         _text(tester, prefix, 'hint'),
-        '+ delays lyrics, - advances lyrics',
+        '+ advances lyrics, - delays lyrics',
       );
       expect(_slider(tester, prefix).min, -max);
       expect(_slider(tester, prefix).max, max);
