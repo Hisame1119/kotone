@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "الملفات الشخصية",
   "librarySignInNotice": "سجّل الدخول باستخدام Google لعرض مكتبة YouTube Music الخاصة بك.",
   "libraryEmptyAll": "لا يوجد شيء في مكتبتك بعد",
+  "libraryLoadFailed": "تعذّر تحميل مكتبتك",
   "libraryEmptyFiltered": "لا يوجد شيء في ⁨{filter}⁩ بعد",
   "libraryDownloadsEmpty": "احفظ الأغاني دون اتصال من قائمة الأغنية أو زر التنزيل في المشغّل.",
   "downloadsLyricsFailed": "تعذّر الجلب",

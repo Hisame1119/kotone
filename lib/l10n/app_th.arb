@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "โปรไฟล์",
   "librarySignInNotice": "ลงชื่อเข้าใช้ด้วย Google เพื่อดูคลังเพลงใน YouTube Music",
   "libraryEmptyAll": "ยังไม่มีอะไรในคลัง",
+  "libraryLoadFailed": "โหลดคลังไม่ได้",
   "libraryEmptyFiltered": "ยังไม่มีอะไรใน {filter}",
   "libraryDownloadsEmpty": "บันทึกเพลงแบบออฟไลน์จากเมนูเพลงหรือปุ่มดาวน์โหลดในเครื่องเล่น",
   "downloadsLyricsFailed": "ดึงเนื้อเพลงไม่ได้",

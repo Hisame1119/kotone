@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Profiles",
   "librarySignInNotice": "Sign in with Google to see your YouTube Music library.",
   "libraryEmptyAll": "Nothing in your library yet",
+  "libraryLoadFailed": "Couldn't load your library",
   "libraryEmptyFiltered": "Nothing in {filter} yet",
   "libraryDownloadsEmpty": "Save songs offline from a song's menu or the player download button.",
   "downloadsLyricsFailed": "Could not fetch",

@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Hồ sơ",
   "librarySignInNotice": "Đăng nhập bằng Google để xem thư viện YouTube Music của bạn.",
   "libraryEmptyAll": "Chưa có gì trong thư viện của bạn",
+  "libraryLoadFailed": "Không thể tải thư viện của bạn",
   "libraryEmptyFiltered": "Chưa có gì trong {filter}",
   "libraryDownloadsEmpty": "Lưu bài hát ngoại tuyến từ menu của bài hát hoặc nút tải xuống của trình phát.",
   "downloadsLyricsFailed": "Không thể lấy lời bài hát",

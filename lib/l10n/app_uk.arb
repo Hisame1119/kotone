@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Профілі",
   "librarySignInNotice": "Увійдіть через Google, щоб побачити свою бібліотеку YouTube Music.",
   "libraryEmptyAll": "У вашій бібліотеці поки порожньо",
+  "libraryLoadFailed": "Не вдалося завантажити вашу бібліотеку",
   "libraryEmptyFiltered": "У розділі «{filter}» поки порожньо",
   "libraryDownloadsEmpty": "Зберігайте пісні офлайн із меню пісні або кнопкою завантаження в програвачі.",
   "downloadsLyricsFailed": "Не вдалося отримати",

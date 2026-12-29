@@ -288,6 +288,7 @@
   "libraryFilterProfiles": "Профили",
   "librarySignInNotice": "Войдите через Google, чтобы увидеть свою библиотеку YouTube Music.",
   "libraryEmptyAll": "В вашей библиотеке пока пусто",
+  "libraryLoadFailed": "Не удалось загрузить вашу библиотеку",
   "libraryEmptyFiltered": "В разделе «{filter}» пока пусто",
   "libraryDownloadsEmpty": "Сохраняйте песни офлайн из меню песни или кнопкой загрузки в плеере.",
   "downloadsLyricsFailed": "Не удалось получить",
