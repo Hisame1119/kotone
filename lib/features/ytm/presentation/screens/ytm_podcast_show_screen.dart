@@ -11,12 +11,14 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_podcast_parser.dart';
@@ -575,7 +577,13 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                 child: _buildHeader(context, title, artworkUrl),
               ),
               if (_page != null)
-                SliverToBoxAdapter(child: _buildControls(context)),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverToBoxAdapter(child: _buildControls(context)),
+                ),
               if (_isLoading)
                 const SliverToBoxAdapter(
                   child: Padding(
@@ -584,28 +592,40 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                   ),
                 )
               else if (_hasError)
-                SliverToBoxAdapter(
-                  child: AppErrorState(
-                    message: l10n.podcastLoadFailed,
-                    retryButtonKey: const Key('podcast_retry_btn'),
-                    retryTooltip: l10n.commonRetry,
-                    onRetry: () => unawaited(
-                      _page == null
-                          ? _loadShow()
-                          : _applyList(sort: _sort, filter: _filter),
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverToBoxAdapter(
+                    child: AppErrorState(
+                      message: l10n.podcastLoadFailed,
+                      retryButtonKey: const Key('podcast_retry_btn'),
+                      retryTooltip: l10n.commonRetry,
+                      onRetry: () => unawaited(
+                        _page == null
+                            ? _loadShow()
+                            : _applyList(sort: _sort, filter: _filter),
+                      ),
                     ),
                   ),
                 )
               else ...[
-                SliverList.separated(
-                  itemCount: episodes.length,
-                  separatorBuilder: (context, _) => Divider(
-                    height: 1,
-                    color: context.kotoneTheme.hairline(0.12),
-                  ),
-                  itemBuilder: (context, i) => YtmEpisodeRow(
-                    key: ValueKey(episodes[i].track.videoId),
-                    episode: episodes[i],
+                SliverSafeArea(
+                  top: false,
+                  bottom: false,
+                  left: ref.watch(isTvModeProvider),
+                  right: ref.watch(isTvModeProvider),
+                  sliver: SliverList.separated(
+                    itemCount: episodes.length,
+                    separatorBuilder: (context, _) => Divider(
+                      height: 1,
+                      color: context.kotoneTheme.hairline(0.12),
+                    ),
+                    itemBuilder: (context, i) => YtmEpisodeRow(
+                      key: ValueKey(episodes[i].track.videoId),
+                      episode: episodes[i],
+                    ),
                   ),
                 ),
                 if (loadingMore)
@@ -616,20 +636,32 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                     ),
                   )
                 else if (_loadMoreFailed)
-                  SliverToBoxAdapter(
-                    child: AppErrorState(
-                      message: l10n.menuLoadTracksFailed,
-                      retryButtonKey: const Key('podcast_more_retry_btn'),
-                      retryTooltip: l10n.commonRetry,
-                      onRetry: () => unawaited(
-                        _filter == _Filter.downloaded
-                            ? _loadAll(_generation)
-                            : _loadMore(),
+                  SliverSafeArea(
+                    top: false,
+                    bottom: false,
+                    left: ref.watch(isTvModeProvider),
+                    right: ref.watch(isTvModeProvider),
+                    sliver: SliverToBoxAdapter(
+                      child: AppErrorState(
+                        message: l10n.menuLoadTracksFailed,
+                        retryButtonKey: const Key('podcast_more_retry_btn'),
+                        retryTooltip: l10n.commonRetry,
+                        onRetry: () => unawaited(
+                          _filter == _Filter.downloaded
+                              ? _loadAll(_generation)
+                              : _loadMore(),
+                        ),
                       ),
                     ),
                   )
                 else if (episodes.isEmpty)
-                  SliverToBoxAdapter(child: _buildEmpty(context)),
+                  SliverSafeArea(
+                    top: false,
+                    bottom: false,
+                    left: ref.watch(isTvModeProvider),
+                    right: ref.watch(isTvModeProvider),
+                    sliver: SliverToBoxAdapter(child: _buildEmpty(context)),
+                  ),
               ],
               SliverToBoxAdapter(child: SizedBox(height: bottomInset + 16)),
             ],
@@ -709,21 +741,32 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
                 ),
               ],
               for (final artist in artists)
-                MinTapTarget(
-                  key: Key('podcast_artist_${artist.name}'),
-                  semanticLabel: artist.name,
-                  onTap: () => unawaited(
+                TvFocusSurface(
+                  ownsFocus: true,
+                  borderRadius: BorderRadius.circular(10),
+                  onActivate: () => unawaited(
                     showYtmArtist(
                       context,
                       browseId: artist.browseId!,
                       name: artist.name,
                     ),
                   ),
-                  child: Text(
-                    artist.name,
-                    style: muted?.copyWith(
-                      color: surface.foreground,
-                      fontWeight: FontWeight.w700,
+                  child: MinTapTarget(
+                    key: Key('podcast_artist_${artist.name}'),
+                    semanticLabel: artist.name,
+                    onTap: () => unawaited(
+                      showYtmArtist(
+                        context,
+                        browseId: artist.browseId!,
+                        name: artist.name,
+                      ),
+                    ),
+                    child: Text(
+                      artist.name,
+                      style: muted?.copyWith(
+                        color: surface.foreground,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -861,27 +904,32 @@ class _ControlChip extends StatelessWidget {
     final surface = context.kotoneTheme;
     final active = selected ?? false;
     final color = active ? surface.scaffoldBg : surface.foreground;
-    return MinTapTarget(
-      semanticLabel: semanticLabel ?? label,
-      selected: selected,
-      onTap: onTap,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: active ? surface.foreground : surface.fill(0.12),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: Theme.of(context).textTheme.labelLarge
-                    ?.copyWith(color: color),
-              ),
-              if (trailing != null) Icon(trailing, size: 18, color: color),
-            ],
+    return TvFocusSurface(
+      ownsFocus: true,
+      borderRadius: BorderRadius.circular(10),
+      onActivate: onTap,
+      child: MinTapTarget(
+        semanticLabel: semanticLabel ?? label,
+        selected: selected,
+        onTap: onTap,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: active ? surface.foreground : surface.fill(0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(color: color),
+                ),
+                if (trailing != null) Icon(trailing, size: 18, color: color),
+              ],
+            ),
           ),
         ),
       ),

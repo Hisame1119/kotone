@@ -6,11 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app.dart';
+import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/orientation_policy_host.dart';
 import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/core/platform/tv_platform.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/keep_screen_on_provider.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
@@ -341,6 +344,149 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(TvLoginSenderSheet), findsOneWidget);
         expect(find.byKey(const Key('tv_login_sender_success')), findsNothing);
+      },
+    );
+  });
+
+  group('TV forced landscape layout & directional mini-player geometry', () {
+    test('AppLayout forces wide landscape on 960x540 TV even when saved landscapeLayout is false', () {
+      const disabledSettings = LyricsSettingsState(landscapeLayout: false);
+      expect(
+        AppLayout.effectiveLandscape(
+          disabledSettings,
+          deviceDefaultLandscape: false,
+          forceLandscape: true,
+        ),
+        isTrue,
+      );
+      expect(
+        AppLayoutClass.resolve(
+          const Size(960, 540),
+          disabledSettings,
+          true,
+          deviceDefaultLandscape: false,
+          forceLandscape: true,
+        ),
+        AppLayoutClass.wide,
+      );
+      expect(
+        AppLayout.shouldCenterPortrait(
+          windowSize: const Size(960, 540),
+          settings: disabledSettings,
+          canLockOrientation: false,
+          deviceDefaultLandscape: false,
+          forceLandscape: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('computeMiniContainerRect and computeMiniArtworkRect align in LTR and RTL with rail/overscan insets and no bottom tab gap', () {
+      const viewport = Size(960, 540);
+      const safe = EdgeInsets.symmetric(horizontal: 24, vertical: 14);
+      const startInset = 24.0 + 64.0;
+      const endInset = 24.0;
+
+      // LTR: left band = [88, 936], width = 848, pillWidth = 520, left = 88 + (848 - 520) / 2 = 252
+      final ltrBox = PlayerArtworkLayout.computeMiniContainerRect(
+        viewportSize: viewport,
+        safePadding: safe,
+        isMainTabRoute: false,
+        navCollapsed: false,
+        startInset: startInset,
+        endInset: endInset,
+        textDirection: TextDirection.ltr,
+      );
+      expect(ltrBox.left, closeTo(252.0, 0.01));
+      expect(ltrBox.width, closeTo(520.0, 0.01));
+      // Bottom edge sits at safeBottom (14) + floatingNavBottomMargin (10) = 24 from bottom -> top = 540 - 24 - 58 = 458.
+      expect(ltrBox.bottom, closeTo(540.0 - 24.0, 0.01));
+      final ltrArt = PlayerArtworkLayout.computeMiniArtworkRect(
+        viewportSize: viewport,
+        safePadding: safe,
+        isMainTabRoute: false,
+        navCollapsed: false,
+        startInset: startInset,
+        endInset: endInset,
+        textDirection: TextDirection.ltr,
+      );
+      expect(
+        ltrArt.left,
+        closeTo(ltrBox.left + PlayerArtworkLayout.miniArtworkLeftPadding, 0.01),
+      );
+
+      // RTL: left band = [24, 960 - 88 = 872], width = 848, pillWidth = 520, left = 24 + 164 = 188
+      final rtlBox = PlayerArtworkLayout.computeMiniContainerRect(
+        viewportSize: viewport,
+        safePadding: safe,
+        isMainTabRoute: false,
+        navCollapsed: false,
+        startInset: startInset,
+        endInset: endInset,
+        textDirection: TextDirection.rtl,
+      );
+      expect(rtlBox.left, closeTo(188.0, 0.01));
+      expect(rtlBox.width, closeTo(520.0, 0.01));
+      final rtlArt = PlayerArtworkLayout.computeMiniArtworkRect(
+        viewportSize: viewport,
+        safePadding: safe,
+        isMainTabRoute: false,
+        navCollapsed: false,
+        startInset: startInset,
+        endInset: endInset,
+        textDirection: TextDirection.rtl,
+      );
+      expect(
+        rtlArt.right,
+        closeTo(
+          rtlBox.right - PlayerArtworkLayout.miniArtworkLeftPadding,
+          0.01,
+        ),
+      );
+    });
+
+    test(
+      'computeMiniContainerRect mirrors collapsed nav inset in RTL for mobile',
+      () {
+        const viewport = Size(390, 844);
+        const safe = EdgeInsets.only(bottom: 34);
+        const expectedCollapse =
+            PlayerArtworkLayout.floatingNavHeight +
+            PlayerArtworkLayout.collapsedNavGap;
+        final ltrBox = PlayerArtworkLayout.computeMiniContainerRect(
+          viewportSize: viewport,
+          safePadding: safe,
+          isMainTabRoute: true,
+          navCollapsed: true,
+          textDirection: TextDirection.ltr,
+        );
+        final rtlBox = PlayerArtworkLayout.computeMiniContainerRect(
+          viewportSize: viewport,
+          safePadding: safe,
+          isMainTabRoute: true,
+          navCollapsed: true,
+          textDirection: TextDirection.rtl,
+        );
+        expect(ltrBox.width, closeTo(rtlBox.width, 0.01));
+        // LTR leaves the collapsed nav space on the left; RTL leaves it on the right.
+        expect(
+          ltrBox.left,
+          closeTo(
+            PlayerArtworkLayout.floatingHorizontalMargin + expectedCollapse,
+            0.01,
+          ),
+        );
+        expect(
+          rtlBox.left,
+          closeTo(PlayerArtworkLayout.floatingHorizontalMargin, 0.01),
+        );
+        expect(
+          viewport.width - rtlBox.right,
+          closeTo(
+            PlayerArtworkLayout.floatingHorizontalMargin + expectedCollapse,
+            0.01,
+          ),
+        );
       },
     );
   });

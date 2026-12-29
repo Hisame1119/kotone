@@ -14,10 +14,12 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
@@ -230,61 +232,72 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
               EpisodeHeroArtwork(
                 artworkUrl: track.artworkUrl ?? widget.track.artworkUrl,
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+              SafeArea(
+                top: false,
+                bottom: false,
+                left: ref.watch(isTvModeProvider),
+                right: ref.watch(isTvModeProvider),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      track.title,
-                      key: const Key('episode_title'),
-                      textAlign: TextAlign.center,
-                      style: textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: surface.foreground,
-                        height: 1.2,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            track.title,
+                            key: const Key('episode_title'),
+                            textAlign: TextAlign.center,
+                            style: textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: surface.foreground,
+                              height: 1.2,
+                            ),
+                          ),
+                          _buildMetaLine(context, episode),
+                          if (status != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              status,
+                              key: const Key('episode_progress_label'),
+                              style: textTheme.bodySmall?.copyWith(
+                                color: surface.fg(0.68),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            EpisodeProgressBar(progress: episode.progress),
+                          ],
+                          const SizedBox(height: 16),
+                          _buildActions(context, episode),
+                          const SizedBox(height: 16),
+                          Divider(height: 1, color: surface.hairline(0.16)),
+                        ],
                       ),
                     ),
-                    _buildMetaLine(context, episode),
-                    if (status != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        status,
-                        key: const Key('episode_progress_label'),
-                        style: textTheme.bodySmall?.copyWith(
-                          color: surface.fg(0.68),
+                    if (_detail != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                        child: EpisodeDescription(
+                          runs: runs,
+                          onOpen: (run) => unawaited(_openRun(run)),
                         ),
+                      )
+                    else if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 32),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      AppErrorState(
+                        message: l10n.episodeLoadFailed,
+                        retryButtonKey: const Key('episode_retry_btn'),
+                        retryTooltip: l10n.commonRetry,
+                        onRetry: _load,
                       ),
-                      const SizedBox(height: 6),
-                      EpisodeProgressBar(progress: episode.progress),
-                    ],
-                    const SizedBox(height: 16),
-                    _buildActions(context, episode),
-                    const SizedBox(height: 16),
-                    Divider(height: 1, color: surface.hairline(0.16)),
                   ],
                 ),
               ),
-              if (_detail != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                  child: EpisodeDescription(
-                    runs: runs,
-                    onOpen: (run) => unawaited(_openRun(run)),
-                  ),
-                )
-              else if (_isLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 32),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else
-                AppErrorState(
-                  message: l10n.episodeLoadFailed,
-                  retryButtonKey: const Key('episode_retry_btn'),
-                  retryTooltip: l10n.commonRetry,
-                  onRetry: _load,
-                ),
             ],
           ),
         ),
@@ -340,15 +353,20 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
     BuildContext context,
     String name,
     Future<void> Function() open,
-  ) => MinTapTarget(
-    key: Key('episode_artist_$name'),
-    semanticLabel: name,
-    onTap: () => unawaited(open()),
-    child: Text(
-      name,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: context.kotoneTheme.foreground,
-        fontWeight: FontWeight.w700,
+  ) => TvFocusSurface(
+    ownsFocus: true,
+    borderRadius: BorderRadius.circular(10),
+    onActivate: () => unawaited(open()),
+    child: MinTapTarget(
+      key: Key('episode_artist_$name'),
+      semanticLabel: name,
+      onTap: () => unawaited(open()),
+      child: Text(
+        name,
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: context.kotoneTheme.foreground,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     ),
   );

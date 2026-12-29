@@ -3160,28 +3160,6 @@
   "@tvAccountSignedOut": {
     "description": "TV設定・サイドレールで未ログイン状態を示す短いラベル"
   },
-  "tvStationsSubtitle": "{count} 件のステーション",
-  "@tvStationsSubtitle": {
-    "description": "TVステーション一覧の件数サブタイトル",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "8"
-      }
-    }
-  },
-  "tvStationsEmpty": "ステーションが見つかりませんでした。",
-  "@tvStationsEmpty": {
-    "description": "TVステーション一覧が空のときの案内文"
-  },
-  "tvHomeEmpty": "表示できるホーム項目がありません。",
-  "@tvHomeEmpty": {
-    "description": "TVホーム画面に棚が無いときの案内文"
-  },
-  "tvHomeLoadFailed": "読み込みに失敗しました。",
-  "@tvHomeLoadFailed": {
-    "description": "TVホーム・コレクションの読み込み失敗文言"
-  },
   "tvStationPrevious": "前のステーション",
   "@tvStationPrevious": {
     "description": "TVステーション再生画面の前のステーションボタン（縦スワイプ代替）"
@@ -3189,22 +3167,6 @@
   "tvStationNext": "次のステーション",
   "@tvStationNext": {
     "description": "TVステーション再生画面の次のステーションボタン（縦スワイプ代替）"
-  },
-  "tvBackToStations": "ステーション一覧",
-  "@tvBackToStations": {
-    "description": "TVステーション再生画面から一覧へ戻るボタン"
-  },
-  "tvSeekBack10s": "10秒戻る",
-  "@tvSeekBack10s": {
-    "description": "TV再生画面の10秒戻すボタンの読み上げラベル"
-  },
-  "tvSeekForward10s": "10秒進む",
-  "@tvSeekForward10s": {
-    "description": "TV再生画面の10秒送るボタンの読み上げラベル"
-  },
-  "tvLyricsFullscreen": "歌詞を全画面",
-  "@tvLyricsFullscreen": {
-    "description": "TV再生画面で歌詞を全画面表示にするボタン"
   },
   "tvLyricsAttributionFrom": "{provider} より提供",
   "@tvLyricsAttributionFrom": {
@@ -3226,25 +3188,9 @@
       }
     }
   },
-  "tvSettingsLyricsSize": "歌詞の文字サイズ",
-  "@tvSettingsLyricsSize": {
-    "description": "TV設定の歌詞文字サイズ項目"
-  },
-  "tvSettingsGlobalOffset": "全体オフセット",
-  "@tvSettingsGlobalOffset": {
-    "description": "TV設定の全体オフセット項目"
-  },
   "tvSettingsCheckUpdate": "アップデートを確認",
   "@tvSettingsCheckUpdate": {
     "description": "TV設定のアップデート確認項目"
-  },
-  "tvStateOn": "オン",
-  "@tvStateOn": {
-    "description": "TV設定のオン状態表示"
-  },
-  "tvStateOff": "オフ",
-  "@tvStateOff": {
-    "description": "TV設定のオフ状態表示"
   },
   "tvExitDialogTitle": "Kotone を終了しますか？",
   "@tvExitDialogTitle": {

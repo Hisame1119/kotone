@@ -1,15 +1,18 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../cast/presentation/cast_controller.dart';
 import '../../../cast/presentation/cast_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/playback_owner_provider.dart';
 import '../providers/player_overlay_provider.dart';
@@ -97,14 +100,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     void stopStation() =>
         unawaited(ref.read(playbackOwnerProvider.notifier).takeForSong());
 
-    return GestureDetector(
+    final isTvMode = ref.watch(isTvModeProvider);
+    final VoidCallback openAction = isCandidate
+        ? () => playCandidate(expand: true)
+        : () {
+            if (overlay.expand()) stopStation();
+          };
+
+    final gesture = GestureDetector(
       key: Key(isCandidate ? 'mini_player_resume' : 'mini_player_active'),
       behavior: HitTestBehavior.opaque,
-      onTap: isCandidate
-          ? () => playCandidate(expand: true)
-          : () {
-              if (overlay.expand()) stopStation();
-            },
+      onTap: openAction,
       // 候補だけの時は全画面に出す曲が無いので、上へのドラッグも無効。
       onVerticalDragUpdate: isCandidate
           ? null
@@ -450,6 +456,41 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
           ),
         ),
       ),
+    );
+
+    if (!isTvMode) return gesture;
+
+    return TvFocusSurface(
+      ownsFocus: true,
+      focusNode: ref.watch(tvMiniPlayerFocusNodeProvider),
+      borderRadius: BorderRadius.circular(999),
+      onActivate: openAction,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          final stationNode = ref.read(tvStationMiniPlayerFocusNodeProvider);
+          if (stationNode.context != null &&
+              stationNode.context!.mounted &&
+              stationNode.parent != null &&
+              stationNode.canRequestFocus) {
+            stationNode.requestFocus();
+            return KeyEventResult.handled;
+          }
+          final target = ref.read(tvMiniPlayerReturnFocusProvider);
+          if (target != null &&
+              target.context != null &&
+              target.context!.mounted &&
+              target.parent != null &&
+              target.canRequestFocus) {
+            target.requestFocus();
+            return KeyEventResult.handled;
+          }
+          node.focusInDirection(TraversalDirection.up);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: gesture,
     );
   }
 }

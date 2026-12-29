@@ -1,16 +1,22 @@
+import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform/tv_platform.dart';
 import '../features/auth/presentation/providers/auth_providers.dart';
 import '../features/downloads/presentation/providers/download_providers.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
 import '../features/player/presentation/providers/player_overlay_provider.dart';
 import '../features/settings/presentation/providers/thermal_power_provider.dart';
+import '../features/settings/presentation/sheet/account_sheet.dart';
 import '../features/station/presentation/screens/station_screen.dart';
 import '../features/station/presentation/widgets/station_mini_player.dart';
+import '../features/tv/presentation/widgets/tv_back_coordinator.dart';
+import '../features/tv/presentation/widgets/tv_nav_rail.dart';
 import '../features/ytm/presentation/providers/ytm_providers.dart';
 import '../features/ytm/presentation/screens/home_screen.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
@@ -20,6 +26,7 @@ import 'app_messages.dart';
 import 'app_theme.dart';
 import 'floating_glass_nav_bar.dart';
 import 'nav_bar_scroll_tracker.dart';
+import 'router.dart';
 import 'ui_motion.dart';
 
 /// 横スワイプ連動の 3 タブ（ホーム・検索・ライブラリ）統合シェル。
@@ -53,19 +60,38 @@ class _AppShellState extends ConsumerState<AppShell> {
       tabIndex == AppShell.stationTabIndex ? '/station' : _tabPaths[tabIndex];
 
   late final PageController _pageController;
+  late final TvBackCoordinator _tvBackCoordinator;
   ProviderSubscription<({bool ready, bool signedIn, String scope})>?
   _authWarmUpSubscription;
   bool _warmedOnce = false;
   bool _isSyncingPage = false;
   int _pageSyncGen = 0;
   final NavBarScrollTracker _navScrollTracker = NavBarScrollTracker();
+  final FocusNode _tvRailFocusGroupNode = FocusNode(
+    debugLabel: 'tv_rail_group',
+    skipTraversal: true,
+  );
+  final FocusScopeNode _tvContentFocusGroupNode = FocusScopeNode(
+    debugLabel: 'tv_content_scope',
+  );
+  late final Map<TvRailDestination, FocusNode> _tvRailDestinationNodes = {
+    for (final dest in TvRailDestination.values)
+      dest: FocusNode(debugLabel: 'tv_rail_${dest.name}'),
+  };
 
   @override
   void initState() {
     super.initState();
+    _tvBackCoordinator = ref.read(tvBackCoordinatorProvider);
     _pageController = PageController(
       initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
     );
+    if (ref.read(isTvModeProvider)) {
+      _tvBackCoordinator.registerRail(
+        isFocused: () => _tvRailFocusGroupNode.hasFocus,
+        focusCurrentItem: _focusCurrentTvRailItem,
+      );
+    }
     _authWarmUpSubscription = ref.listenManual(
       authControllerProvider.select(
         (s) => (
@@ -103,13 +129,16 @@ class _AppShellState extends ConsumerState<AppShell> {
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.targetTabIndex != widget.targetTabIndex) {
+      final isTvMode = ref.read(isTvModeProvider);
       _navScrollTracker.resetAccumulation();
       ref.read(appNavBarCollapsedProvider.notifier).expand();
       if (widget.targetTabIndex != 1) {
         ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
-        FocusManager.instance.primaryFocus?.unfocus();
+        if (!isTvMode) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        }
       }
-      if (_pageController.hasClients) {
+      if (!isTvMode && _pageController.hasClients) {
         final targetPage = AppShell.pageIndexForTab(widget.targetTabIndex);
         final currentPage = _pageController.page?.round();
         if (currentPage == targetPage) return;
@@ -132,20 +161,86 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _tvBackCoordinator.unregisterRail(_focusCurrentTvRailItem);
+    for (final node in _tvRailDestinationNodes.values) {
+      node.dispose();
+    }
+    _tvRailFocusGroupNode.dispose();
+    _tvContentFocusGroupNode.dispose();
     _authWarmUpSubscription?.close();
     _pageController.dispose();
     super.dispose();
   }
 
+  void _focusCurrentTvRailItem() {
+    final dest = TvRailDestination.fromTabIndex(widget.targetTabIndex);
+    _tvRailDestinationNodes[dest]?.requestFocus();
+  }
+
+  void _focusTvContentFirst() {
+    for (final node in _tvContentFocusGroupNode.traversalDescendants) {
+      if (node.canRequestFocus && !node.skipTraversal) {
+        node.requestFocus();
+        return;
+      }
+    }
+  }
+
+  KeyEventResult _handleTvContentKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final toRailKey = isRtl
+        ? LogicalKeyboardKey.arrowRight
+        : LogicalKeyboardKey.arrowLeft;
+    if (event.logicalKey != toRailKey) return KeyEventResult.ignored;
+
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return KeyEventResult.ignored;
+    // Allow editable text fields to handle cursor movement before escaping to
+    // the rail (SearchScreen handles offset-0 escape explicitly).
+    if (primary.context?.findAncestorStateOfType<EditableTextState>() != null ||
+        primary.context?.widget is EditableText) {
+      return KeyEventResult.ignored;
+    }
+    final dir = isRtl ? TraversalDirection.right : TraversalDirection.left;
+    final moved = primary.focusInDirection(dir);
+    if (!moved) {
+      _focusCurrentTvRailItem();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _openTvSettingsSheet() async {
+    final savedFocus = FocusManager.instance.primaryFocus;
+    final rootContext = ref.read(rootNavigatorKeyProvider).currentContext;
+    if (rootContext == null || !rootContext.mounted) return;
+    await showAccountSheet(rootContext, openSettings: true);
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (savedFocus != null &&
+          savedFocus.context != null &&
+          savedFocus.canRequestFocus) {
+        savedFocus.requestFocus();
+      } else {
+        _focusCurrentTvRailItem();
+      }
+    });
+  }
+
   void _selectTab(int index) {
+    final isTvMode = ref.read(isTvModeProvider);
     _navScrollTracker.resetAccumulation();
     ref.read(appNavBarCollapsedProvider.notifier).expand();
     ref.read(searchTabFocusTriggerProvider.notifier).clearPending();
-    FocusManager.instance.primaryFocus?.unfocus();
+    if (!isTvMode) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     if (index != widget.targetTabIndex &&
-        index >= 0 &&
+        index >= AppShell.stationTabIndex &&
         index < _tabPaths.length) {
-      context.go(_tabPaths[index]);
+      context.go(_pathForTab(index));
     }
   }
 
@@ -159,7 +254,17 @@ class _AppShellState extends ConsumerState<AppShell> {
     // タブバー・ミニプレイヤーの上に出し、操作を遮らない。
     final miniPlayerCount = ref.read(miniPlayerCountProvider);
     final navCollapsed = ref.read(appNavBarCollapsedProvider);
-    final margin = widget.targetTabIndex == AppShell.stationTabIndex
+    final isTvMode = ref.read(isTvModeProvider);
+    final margin = isTvMode
+        ? appTvMessageMargin(
+            hasTrack: miniPlayerCount > 0,
+            collapsedRailWidth: kTvCollapsedRailWidth,
+            textDirection: Directionality.of(context),
+            extraBottom: PlayerArtworkLayout.stackedMiniExtraHeight(
+              miniPlayerCount,
+            ),
+          )
+        : widget.targetTabIndex == AppShell.stationTabIndex
         ? kDefaultAppMessageMargin
         : appMainTabMessageMargin(
             miniPlayerCount: miniPlayerCount,
@@ -190,6 +295,115 @@ class _AppShellState extends ConsumerState<AppShell> {
     final safePadding = MediaQuery.paddingOf(context);
     final selectedIndex = widget.targetTabIndex.clamp(0, 2);
     final surface = context.kotoneTheme;
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    if (isTvMode) {
+      final railExpanded = ref.watch(tvNavRailExpandedProvider);
+      final direction = Directionality.of(context);
+      final isRtl = direction == TextDirection.rtl;
+      final startOverscan = isRtl ? safePadding.right : safePadding.left;
+      final activePageIndex = AppShell.pageIndexForTab(widget.targetTabIndex)
+          .clamp(0, 3);
+      final tvMessageMargin = appTvMessageMargin(
+        hasTrack: hasTrack,
+        collapsedRailWidth: kTvCollapsedRailWidth,
+        textDirection: direction,
+        extraBottom: PlayerArtworkLayout.stackedMiniExtraHeight(
+          miniPlayerCount,
+        ),
+      );
+
+      final tabChildren = <Widget>[
+        AppMessageInsets(
+          margin: tvMessageMargin,
+          child: StationScreen(
+            isPageVisible: widget.targetTabIndex == AppShell.stationTabIndex,
+          ),
+        ),
+        AppMessageInsets(margin: tvMessageMargin, child: const HomeScreen()),
+        AppMessageInsets(margin: tvMessageMargin, child: const SearchScreen()),
+        AppMessageInsets(margin: tvMessageMargin, child: const LibraryScreen()),
+      ];
+
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            unawaited(ref.read(tvBackCoordinatorProvider).handleBack(context));
+          }
+        },
+        child: Scaffold(
+          key: const Key('tv_unified_app_shell'),
+          resizeToAvoidBottomInset: false,
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    start: startOverscan + kTvCollapsedRailWidth,
+                  ),
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeLeft: !isRtl,
+                    removeRight: isRtl,
+                    child: FocusScope(
+                      node: _tvContentFocusGroupNode,
+                      onFocusChange: (hasFocus) {
+                        if (hasFocus &&
+                            _tvContentFocusGroupNode.hasPrimaryFocus) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted &&
+                                _tvContentFocusGroupNode.hasPrimaryFocus) {
+                              _focusTvContentFirst();
+                            }
+                          });
+                        }
+                      },
+                      onKeyEvent: _handleTvContentKeyEvent,
+                      child: IndexedStack(
+                        key: const Key('tv_app_shell_indexed_stack'),
+                        index: activePageIndex,
+                        children: [
+                          for (var i = 0; i < tabChildren.length; i++)
+                            ExcludeFocus(
+                              excluding: i != activePageIndex,
+                              child: tabChildren[i],
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (railExpanded)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _focusTvContentFirst,
+                    child: ColoredBox(
+                      key: const Key('tv_nav_rail_scrim'),
+                      color: Colors.black.withValues(alpha: 0.40),
+                    ),
+                  ),
+                ),
+              PositionedDirectional(
+                start: 0,
+                top: 0,
+                bottom: 0,
+                child: TvNavRail(
+                  activeTabIndex: widget.targetTabIndex,
+                  onSelectTab: _selectTab,
+                  onOpenSettings: () => unawaited(_openTvSettingsSheet()),
+                  onMoveFocusToContent: _focusTvContentFirst,
+                  railFocusGroupNode: _tvRailFocusGroupNode,
+                  destinationFocusNodes: _tvRailDestinationNodes,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       // キーボードが出てもタブの位置は変えない（タブをキーボードの上に

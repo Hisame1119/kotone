@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,12 +9,14 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_models.dart';
 import '../controllers/station_controller.dart';
@@ -149,14 +152,76 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     final isLoading = state.status == StationPlaybackStatus.loading;
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    void openStation() {
+      ref.read(playerOverlayControllerProvider).collapse();
+      GoRouter.of(context).go('/station');
+    }
+
+    final infoRow = Row(
+      children: [
+        SizedBox.square(
+          dimension: PlayerArtworkLayout.miniArtworkSize,
+          child: VideoThumbnail(
+            key: const Key('station_mini_player_video'),
+            active: showVideoThumbnail,
+            enabled: showVideoThumbnail,
+            borderRadius: BorderRadius.circular(10),
+            fallback: YtmArtwork(
+              artworkUrl: track.artworkUrl,
+              size: PlayerArtworkLayout.miniArtworkSize,
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.2,
+                  fontWeight: FontWeight.w600,
+                  color: surface.foreground,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  const StationLiveBadge(compact: true),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      track.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.2,
+                        color: surface.fg(0.66),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
 
     final bar = GestureDetector(
       key: const Key('station_mini_player'),
       behavior: HitTestBehavior.opaque,
-      onTap: () {
-        ref.read(playerOverlayControllerProvider).collapse();
-        GoRouter.of(context).go('/station');
-      },
+      onTap: openStation,
       onHorizontalDragStart: (_) => setState(() => _dragging = true),
       onHorizontalDragUpdate: (details) {
         if (!_exiting) setState(() => _offsetX += details.delta.dx);
@@ -180,59 +245,18 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
             ),
             child: Row(
               children: [
-                SizedBox.square(
-                  dimension: PlayerArtworkLayout.miniArtworkSize,
-                  child: VideoThumbnail(
-                    key: const Key('station_mini_player_video'),
-                    active: showVideoThumbnail,
-                    enabled: showVideoThumbnail,
-                    borderRadius: BorderRadius.circular(10),
-                    fallback: YtmArtwork(
-                      artworkUrl: track.artworkUrl,
-                      size: PlayerArtworkLayout.miniArtworkSize,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.2,
-                          fontWeight: FontWeight.w600,
-                          color: surface.foreground,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          const StationLiveBadge(compact: true),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              track.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                height: 1.2,
-                                color: surface.fg(0.66),
-                              ),
-                            ),
+                  child: isTvMode
+                      ? TvFocusSurface(
+                          ownsFocus: true,
+                          focusNode: ref.watch(
+                            tvStationMiniPlayerFocusNodeProvider,
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                          borderRadius: BorderRadius.circular(999),
+                          onActivate: openStation,
+                          child: infoRow,
+                        )
+                      : infoRow,
                 ),
                 TactileScaleTap(
                   pressedScale: 0.90,
@@ -279,7 +303,7 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
       ),
     );
 
-    return IgnorePointer(
+    final animatedBar = IgnorePointer(
       ignoring: _exiting,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: _offsetX),
@@ -300,6 +324,41 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
         },
         child: bar,
       ),
+    );
+
+    if (!isTvMode) return animatedBar;
+
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          final target = ref.read(tvMiniPlayerReturnFocusProvider);
+          if (target != null &&
+              target.context != null &&
+              target.context!.mounted &&
+              target.parent != null &&
+              target.canRequestFocus) {
+            target.requestFocus();
+            return KeyEventResult.handled;
+          }
+          node.focusInDirection(TraversalDirection.up);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          final songNode = ref.read(tvMiniPlayerFocusNodeProvider);
+          if (songNode.context != null &&
+              songNode.context!.mounted &&
+              songNode.parent != null &&
+              songNode.canRequestFocus) {
+            songNode.requestFocus();
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      },
+      child: animatedBar,
     );
   }
 }

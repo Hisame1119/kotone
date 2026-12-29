@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
@@ -159,9 +161,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
+  final FocusNode _tvBodyFocusGroupNode = FocusNode(
+    debugLabel: 'search_tv_body_group',
+    skipTraversal: true,
+  );
+
+  void _focusTvSearchBody() {
+    for (final node in _tvBodyFocusGroupNode.traversalDescendants) {
+      if (node.canRequestFocus && !node.skipTraversal) {
+        node.requestFocus();
+        return;
+      }
+    }
+  }
+
   void _dismissKeyboard() {
     _searchFocusNode.unfocus();
-    FocusManager.instance.primaryFocus?.unfocus();
+    if (!ref.read(isTvModeProvider)) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
   }
 
   void _exitSearch() {
@@ -181,6 +199,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();
     _searchFocusNode.dispose();
+    _tvBodyFocusGroupNode.dispose();
     super.dispose();
   }
 
@@ -262,6 +281,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final showBack =
         _isSearchFocused || _hasSearched || _queryController.text.isNotEmpty;
     final surface = context.kotoneTheme;
+    final isTvMode = ref.watch(isTvModeProvider);
+
+    if (isTvMode) {
+      _searchFocusNode.onKeyEvent = (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          _focusTvSearchBody();
+          return KeyEventResult.handled;
+        }
+        final isRtl = Directionality.of(context) == TextDirection.rtl;
+        final toRailKey = isRtl
+            ? LogicalKeyboardKey.arrowRight
+            : LogicalKeyboardKey.arrowLeft;
+        if (event.logicalKey == toRailKey &&
+            _queryController.selection.baseOffset <= 0 &&
+            _queryController.selection.extentOffset <= 0) {
+          final dir = isRtl
+              ? TraversalDirection.right
+              : TraversalDirection.left;
+          if (!node.focusInDirection(dir)) {
+            node.unfocus();
+            FocusManager.instance.primaryFocus?.focusInDirection(dir);
+          }
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      };
+    } else if (_searchFocusNode.onKeyEvent != null) {
+      _searchFocusNode.onKeyEvent = null;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -385,8 +434,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             }
                           });
                         },
-                        onSubmitted: (value) =>
-                            unawaited(_executeSearch(value)),
+                        onSubmitted: (value) {
+                          unawaited(_executeSearch(value));
+                          if (isTvMode) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _focusTvSearchBody();
+                            });
+                          }
+                        },
                       ),
                     ),
                     AnimatedSwitcher(
@@ -447,26 +502,37 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         ),
         actions: const [AccountSettingsButton()],
       ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: _dismissKeyboard,
-        child: Column(
-          children: [
-            _buildFilterBar(),
-            const Divider(height: 1),
-            Expanded(
-              child: SmoothContentSwitcher(
-                alignment: Alignment.topCenter,
-                child: _hasSearched
-                    ? _buildSearchResultsBody(bottomInset)
-                    : _buildDiscoveryAndHistoryBody(
-                        searchHistory,
-                        exploreAsync,
-                        bottomInset,
-                      ),
-              ),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        left: isTvMode,
+        right: isTvMode,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _dismissKeyboard,
+          child: Focus(
+            focusNode: _tvBodyFocusGroupNode,
+            skipTraversal: true,
+            canRequestFocus: false,
+            child: Column(
+              children: [
+                _buildFilterBar(),
+                const Divider(height: 1),
+                Expanded(
+                  child: SmoothContentSwitcher(
+                    alignment: Alignment.topCenter,
+                    child: _hasSearched
+                        ? _buildSearchResultsBody(bottomInset)
+                        : _buildDiscoveryAndHistoryBody(
+                            searchHistory,
+                            exploreAsync,
+                            bottomInset,
+                          ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

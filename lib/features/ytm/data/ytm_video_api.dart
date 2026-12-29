@@ -29,6 +29,8 @@ abstract interface class YtmVideoStreamApi {
   });
 
   /// Resolves a playable live video stream (verified video HLS master).
+  ///
+  /// Throws `YtmLiveRefusedException` while the service refuses requests.
   Future<YtmStreamInfo?> resolveLiveVideoStream(
     String videoId, {
     CancelToken? cancelToken,

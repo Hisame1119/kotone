@@ -8,6 +8,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -322,45 +323,57 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
             padding: EdgeInsets.only(bottom: bottomInset),
             children: [
               _buildHeader(context, name, page),
-              if (_isLoading)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (_hasError || page == null)
-                AppErrorState(
-                  message: context.l10n.artistLoadFailed,
-                  retryButtonKey: const Key('artist_retry_btn'),
-                  retryTooltip: context.l10n.commonRetry,
-                  onRetry: _load,
-                )
-              else ...[
-                if (_highlights.isNotEmpty) _buildHighlightsStrip(context),
-                for (final shelf in filterExplicitShelves(
-                  page.shelves,
-                  hideExplicit: ref.watch(hideExplicitProvider),
-                ))
-                  YtmShelfSection(
-                    shelf: shelf,
-                    layout: shelf.isTrackList
-                        ? YtmShelfLayout.list
-                        : YtmShelfLayout.carousel,
-                    // 「動画」「トップソング」棚だけ単曲＋自動再生（#115）。
-                    singleTrackQueue: ytmIsArtistSingleTrackShelf(shelf),
-                    playEpisodesDirectly: ytmIsArtistVideoShelf(shelf),
-                  ),
-                if (page.description?.isNotEmpty ?? false)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-                    child: Text(
-                      page.description!,
-                      maxLines: 8,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: context.kotoneTheme.fg(0.70)),
-                    ),
-                  ),
-              ],
+              SafeArea(
+                top: false,
+                bottom: false,
+                left: ref.watch(isTvModeProvider),
+                right: ref.watch(isTvModeProvider),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 48),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (_hasError || page == null)
+                      AppErrorState(
+                        message: context.l10n.artistLoadFailed,
+                        retryButtonKey: const Key('artist_retry_btn'),
+                        retryTooltip: context.l10n.commonRetry,
+                        onRetry: _load,
+                      )
+                    else ...[
+                      if (_highlights.isNotEmpty)
+                        _buildHighlightsStrip(context),
+                      for (final shelf in filterExplicitShelves(
+                        page.shelves,
+                        hideExplicit: ref.watch(hideExplicitProvider),
+                      ))
+                        YtmShelfSection(
+                          shelf: shelf,
+                          layout: shelf.isTrackList
+                              ? YtmShelfLayout.list
+                              : YtmShelfLayout.carousel,
+                          // 「動画」「トップソング」棚だけ単曲＋自動再生（#115）。
+                          singleTrackQueue: ytmIsArtistSingleTrackShelf(shelf),
+                          playEpisodesDirectly: ytmIsArtistVideoShelf(shelf),
+                        ),
+                      if (page.description?.isNotEmpty ?? false)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                          child: Text(
+                            page.description!,
+                            maxLines: 8,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: context.kotoneTheme.fg(0.70)),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
             ],
           ),
         ),
