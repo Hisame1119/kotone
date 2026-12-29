@@ -680,6 +680,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('ダウンロード・オフライン音声の保存は行いません'), findsOneWidget);
+      final webStorageBody = tester
+          .widget<Text>(find.textContaining('ブラウザ内の最近再生した曲は最大30曲'))
+          .data!;
+      expect(webStorageBody, contains('最近再生した曲の一覧にある曲のメニューから 1 曲ずつ削除できます'));
+      expect(webStorageBody, isNot(contains('YouTube Music の再生履歴からも削除されます')));
     });
   });
 }

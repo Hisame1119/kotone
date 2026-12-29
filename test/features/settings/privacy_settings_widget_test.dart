@@ -110,6 +110,27 @@ void main() {
     expect(find.text('Discord への再生中表示'), findsNothing);
   });
 
+  testWidgets('端末内に残るものの説明に最近再生した曲の個別削除とアカウント履歴への影響が記載される', (tester) async {
+    await tester.pumpWidget(_harness(const PrivacySettingsPage()));
+    await tester.pumpAndSettle();
+
+    final storageHeading = find.text('端末内に残るもの');
+    await tester.scrollUntilVisible(
+      storageHeading,
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+
+    final storageBodyFinder = find.textContaining('端末内の最近再生した曲は最大30曲');
+    expect(storageBodyFinder, findsOneWidget);
+    final storageBody = tester.widget<Text>(storageBodyFinder).data!;
+    expect(storageBody, contains('最近再生した曲や再生履歴の一覧にある曲のメニューから 1 曲ずつ削除できます'));
+    expect(storageBody, contains('ログイン中は YouTube Music の再生履歴からも削除されます'));
+    expect(storageBody, contains('まとめて削除するボタンはアプリ内にありません'));
+    expect(storageBody, isNot(contains('アプリ内に削除手段はありません')));
+  });
+
   testWidgets('Android 利用可能ビルドではプライバシー説明に Discord 章とリンクが表示される (A6)', (
     tester,
   ) async {
