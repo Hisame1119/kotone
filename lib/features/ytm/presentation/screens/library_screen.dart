@@ -1653,9 +1653,11 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
     final effectiveQueue = widget.queueContext.isNotEmpty
         ? widget.queueContext
         : [track];
-    final startIndex = effectiveQueue.indexWhere(
-      (t) => t.videoId == track.videoId,
-    );
+    // The list may hold the same song more than once.
+    var startIndex = effectiveQueue.indexWhere((t) => identical(t, track));
+    if (startIndex < 0) {
+      startIndex = effectiveQueue.indexWhere((t) => t.videoId == track.videoId);
+    }
     unawaited(
       ref
           .read(playerControllerProvider.notifier)

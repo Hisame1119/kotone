@@ -2120,6 +2120,257 @@ void main() {
     });
   });
 
+  group('Queue with the same song twice (#348)', () {
+    PlayerQueueState read() => container.read(playerControllerProvider);
+    PlayerController controller() =>
+        container.read(playerControllerProvider.notifier);
+    List<String> titles() => [for (final t in read().queue) t.title];
+
+    // The title tells the copies of one song apart.
+    YtmTrack song(
+      String id,
+      String title, {
+      YtmLiveKind liveKind = YtmLiveKind.none,
+    }) => YtmTrack(
+      videoId: id,
+      title: title,
+      artist: 'Test Artist',
+      durationSeconds: 180,
+      liveKind: liveKind,
+    );
+    List<YtmTrack> abac() => [
+      song('track_a', 'A1'),
+      song('track_b', 'B'),
+      song('track_a', 'A2'),
+      song('track_c', 'C'),
+    ];
+
+    Future<void> playAt(List<YtmTrack> tracks, int index) async {
+      await controller().playQueue(tracks, initialIndex: index);
+      await _flushMicrotasks();
+    }
+
+    Future<void> playIndex(int index) async {
+      await controller().playQueueIndex(index);
+      await _flushMicrotasks();
+    }
+
+    void expectCurrent(int index, String title) {
+      expect(read().currentIndex, index);
+      expect(read().currentTrack?.title, title);
+    }
+
+    setUp(() async {
+      // Keep the queue as it is at its end.
+      await container.read(autoplayProvider.notifier).setEnabled(false);
+    });
+
+    test('next goes on from the copy that plays', () async {
+      await playAt([
+        song('track_a', 'A1'),
+        song('track_b', 'B'),
+        song('track_c', 'C'),
+      ], 1);
+      controller().enqueueNext(song('track_a', 'A2'));
+      expect(titles(), ['A1', 'B', 'A2', 'C']);
+      await controller().skipToNext();
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+      await controller().skipToNext();
+      await _flushMicrotasks();
+      expectCurrent(3, 'C');
+    });
+
+    test('the end of a song goes on from the copy that plays', () async {
+      await playAt(abac(), 1);
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+      mockBackend.simulateCompleted();
+      await _flushMicrotasks();
+      expectCurrent(3, 'C');
+    });
+
+    test('previous and a tapped row use the selected position', () async {
+      await playAt(abac(), 0);
+      await playIndex(3);
+      expectCurrent(3, 'C');
+      await controller().skipToPrevious();
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+      await playIndex(0);
+      expectCurrent(0, 'A1');
+      await playIndex(2);
+      expectCurrent(2, 'A2');
+    });
+
+    test(
+      'songs left out before the selected copy shift its position',
+      () async {
+        const deleted = YtmTrack(videoId: '', title: 'Gone', artist: 'X');
+        expect(deleted.isPlayable, isFalse);
+        final tracks = [
+          deleted,
+          song('live_1', 'Live', liveKind: YtmLiveKind.live),
+          ...abac(),
+        ];
+        await playAt(tracks, 4);
+        expect(titles(), ['A1', 'B', 'A2', 'C']);
+        expectCurrent(2, 'A2');
+
+        await controller().playTrack(tracks[4], queue: tracks);
+        await _flushMicrotasks();
+        expect(titles(), ['A1', 'B', 'A2', 'C']);
+        expectCurrent(2, 'A2');
+      },
+    );
+
+    test(
+      'a live stream and an unplayable copy that stay in the queue count',
+      () async {
+        const unplayable = YtmTrack(
+          videoId: 'track_a',
+          title: 'A0',
+          artist: 'X',
+          itemType: YtmItemType.album,
+          browseId: 'MPREb_a',
+        );
+        expect(unplayable.isPlayable, isFalse);
+        final tracks = [
+          unplayable,
+          song('live_1', 'Live', liveKind: YtmLiveKind.live),
+          ...abac(),
+        ];
+        await controller().playTrack(
+          tracks[4],
+          queue: tracks,
+          routeLiveToStation: false,
+        );
+        await _flushMicrotasks();
+        expect(titles(), ['A0', 'Live', 'A1', 'B', 'A2', 'C']);
+        expectCurrent(4, 'A2');
+        await controller().skipToNext();
+        await _flushMicrotasks();
+        expect(read().currentTrack?.title, 'C');
+      },
+    );
+
+    test('a list starts at the chosen copy', () async {
+      await playAt(abac(), 2);
+      expectCurrent(2, 'A2');
+
+      // The very same object twice.
+      final a = song('track_a', 'A');
+      await playAt([a, song('track_b', 'B'), a], 2);
+      expectCurrent(2, 'A');
+
+      final tracks = abac();
+      await controller().playTrack(tracks[2], queue: tracks);
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+    });
+
+    test('a list starts at the chosen copy when the download record changes '
+        'the duration', () async {
+      await saveDownloaded(
+        song('track_a', 'A').copyWith(durationSeconds: 200),
+        durationMs: 200000,
+      );
+      final tracks = abac();
+      await controller().playTrack(tracks[2], queue: tracks);
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+      expect(read().currentTrack?.durationSeconds, 200);
+    });
+
+    test(
+      'turning shuffle off keeps the position of the current copy',
+      () async {
+        await playAt(abac(), 2);
+        controller().toggleShuffle();
+        expectCurrent(0, 'A2');
+        controller().toggleShuffle();
+        expect(titles(), ['A1', 'B', 'A2', 'C']);
+        expectCurrent(2, 'A2');
+      },
+    );
+
+    test(
+      'moving to another copy while shuffled restores its position',
+      () async {
+        await playAt(abac(), 2);
+        for (final title in ['A1', 'A2', 'C']) {
+          controller().toggleShuffle();
+          await playIndex(titles().indexOf(title));
+          expect(read().currentTrack?.title, title);
+          controller().toggleShuffle();
+          expect(titles(), ['A1', 'B', 'A2', 'C']);
+          expect(read().currentTrack?.title, title);
+        }
+      },
+    );
+
+    test('moves, removals and additions while shuffled are kept', () async {
+      await playAt(abac(), 2);
+      controller().toggleShuffle();
+      controller().moveQueueItem(0, 3);
+      controller().removeFromQueue(titles().indexOf('B'), videoId: 'track_b');
+      controller().enqueueNext(song('track_d', 'D'));
+      controller().addToQueue(song('track_e', 'E'));
+      controller().enqueueNextAll([song('track_f', 'F')]);
+      controller().addAllToQueue([song('track_g', 'G')]);
+      expect(read().currentTrack?.title, 'A2');
+      controller().toggleShuffle();
+      expect(titles(), ['A1', 'A2', 'C', 'F', 'D', 'E', 'G']);
+      expectCurrent(1, 'A2');
+    });
+
+    test('clearing the upcoming songs while shuffled is kept', () async {
+      await playAt(abac(), 2);
+      controller().toggleShuffle();
+      controller().moveQueueItem(titles().indexOf('A1'), 0);
+      expectCurrent(1, 'A2');
+      controller().clearUpcomingQueue();
+      controller().toggleShuffle();
+      expect(titles(), ['A1', 'A2']);
+      expectCurrent(1, 'A2');
+    });
+
+    test(
+      'a copy added while shuffled takes the free place of its song',
+      () async {
+        await playAt(abac(), 1);
+        controller().toggleShuffle();
+        controller().removeFromQueue(
+          titles().indexOf('A1'),
+          videoId: 'track_a',
+        );
+        controller().addToQueue(song('track_a', 'A3'));
+        await playIndex(titles().indexOf('A3'));
+        controller().toggleShuffle();
+        expect(titles(), ['A3', 'B', 'A2', 'C']);
+        expectCurrent(0, 'A3');
+      },
+    );
+
+    test('a list started while shuffled does not use old positions', () async {
+      await playAt(abac(), 2);
+      controller().toggleShuffle();
+      final other = [
+        song('track_c', 'C'),
+        song('track_a', 'A1'),
+        song('track_a', 'A2'),
+        song('track_b', 'B'),
+      ];
+      await controller().playTrack(other[2], queue: other);
+      await _flushMicrotasks();
+      expectCurrent(2, 'A2');
+      controller().toggleShuffle();
+      expect(titles().toSet(), {'A1', 'A2', 'B', 'C'});
+      expect(read().currentTrack?.title, 'A2');
+    });
+  });
+
   group('自動再生', () {
     Future<PlayerController> playAB() async {
       final controller = container.read(playerControllerProvider.notifier);
