@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 
 /// ライブラリ・「ダウンロード」タブのまとまり（アルバム・プレイリスト・
 /// アーティスト）の 1 行。寸法・文字は曲の行（`YtmTrackTile`）と同じ。
@@ -176,52 +177,55 @@ class _LibraryGridCardState extends State<LibraryGridCard> {
     final textTheme = Theme.of(context).textTheme;
     final surface = context.kotoneTheme;
     final subtitleColor = surface.fg(0.62);
-    return TactileScaleTap(
-      pressedScale: 0.96,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: widget.onTap,
-        onLongPress: () => widget.onLongPressAt(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                KeyedSubtree(key: widget.artworkKey, child: widget.artwork),
-                if (widget.isPinned)
-                  const Positioned(top: 6, left: 6, child: LibraryPinBadge()),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              widget.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: surface.foreground,
-              ),
-            ),
-            if (widget.subtitle.isNotEmpty || widget.leadingMark != null)
-              Row(
+    return TvFocusSurface(
+      borderRadius: BorderRadius.circular(10),
+      child: TactileScaleTap(
+        pressedScale: 0.96,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: widget.onTap,
+          onLongPress: () => widget.onLongPressAt(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
                 children: [
-                  if (widget.leadingMark != null) ...[
-                    widget.leadingMark!,
-                    const SizedBox(width: 4),
-                  ],
-                  Expanded(
-                    child: Text(
-                      widget.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: subtitleColor,
-                      ),
-                    ),
-                  ),
+                  KeyedSubtree(key: widget.artworkKey, child: widget.artwork),
+                  if (widget.isPinned)
+                    const Positioned(top: 6, left: 6, child: LibraryPinBadge()),
                 ],
               ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: surface.foreground,
+                ),
+              ),
+              if (widget.subtitle.isNotEmpty || widget.leadingMark != null)
+                Row(
+                  children: [
+                    if (widget.leadingMark != null) ...[
+                      widget.leadingMark!,
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Text(
+                        widget.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: subtitleColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );

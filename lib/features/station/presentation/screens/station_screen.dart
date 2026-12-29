@@ -12,6 +12,7 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/app_message.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../lyrics/presentation/widgets/ambient_background.dart';
@@ -23,6 +24,7 @@ import '../../../player/presentation/widgets/player_more_sheet.dart';
 import '../../../player/presentation/widgets/player_overlay_host.dart';
 import '../../../player/presentation/widgets/video_surface_view.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
+import '../../../tv/presentation/widgets/tv_back_coordinator.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../../domain/station_live_chat_models.dart';
@@ -138,6 +140,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
   late final StationController _stationNotifier;
   late final StationLiveChatController _chatNotifier;
   late final StationDescriptionController _descriptionNotifier;
+  late final TvBackCoordinator _tvBackCoordinator;
 
   bool _appResumed = true;
   bool _isWideViewport = false;
@@ -177,6 +180,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
   Timer? _likeFeedbackTimer;
   Offset? _tapFeedbackPosition;
   int _tapFeedbackSeq = 0;
+  final FocusNode _prevStationFocusNode = FocusNode(
+    debugLabel: 'station_prev_btn',
+  );
+  final FocusNode _nextStationFocusNode = FocusNode(
+    debugLabel: 'station_next_btn',
+  );
 
   bool get _isExpanded => _layout != _StationPortraitLayout.vertical;
 
@@ -189,6 +198,13 @@ class _StationScreenState extends ConsumerState<StationScreen>
     _descriptionNotifier = ref.read(
       stationDescriptionControllerProvider.notifier,
     );
+    _tvBackCoordinator = ref.read(tvBackCoordinatorProvider);
+    if (ref.read(isTvModeProvider)) {
+      _tvBackCoordinator.registerStationCommentSheet(
+        isOpen: () => _isExpanded,
+        close: _exitExpandedToVertical,
+      );
+    }
     _appResumed =
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
@@ -291,6 +307,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
   @override
   void dispose() {
     _likeFeedbackTimer?.cancel();
+    _tvBackCoordinator.unregisterStationCommentSheet(_exitExpandedToVertical);
+    _prevStationFocusNode.dispose();
+    _nextStationFocusNode.dispose();
     WidgetsBinding.instance.removeObserver(this);
     final stationNotifier = _stationNotifier;
     final chatNotifier = _chatNotifier;
@@ -785,6 +804,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final isRouteVisible =
         widget.isPageVisible && PlayerOverlayHost.isOnStationPageOf(context);
+    final isTvMode = ref.watch(isTvModeProvider);
     final current = state.current;
     final isCurrentLiked = ref.watch(
       playerControllerProvider.select(
@@ -794,9 +814,9 @@ class _StationScreenState extends ConsumerState<StationScreen>
     final l10n = context.l10n;
 
     return PopScope(
-      canPop: !_isExpanded,
+      canPop: isTvMode || !_isExpanded,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _isExpanded) {
+        if (!isTvMode && !didPop && _isExpanded) {
           _exitExpandedToVertical();
         }
       },
@@ -817,6 +837,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                 viewportSize,
                 settings,
                 AppLayout.canLockOrientation(windowSize: windowSize),
+                forceLandscape: isTvMode,
               );
               final isWide =
                   layoutClass.isWide ||
@@ -860,9 +881,17 @@ class _StationScreenState extends ConsumerState<StationScreen>
                     child: ColoredBox(color: Color(0x38000000)),
                   ),
                   if (state.items.isEmpty)
-                    const _StationEmpty()
+                    _StationEmpty(
+                      isTvMode: isTvMode,
+                      onRetry: isTvMode ? _refreshStationCatalog : null,
+                    )
                   else if (isWide)
-                    _buildWidePager(state, lowPowerMode)
+                    _buildWidePager(
+                      state,
+                      lowPowerMode,
+                      isTvMode: isTvMode,
+                      safePadding: safePadding,
+                    )
                   else
                     Listener(
                       // Both run before the recognizers see the event.
@@ -889,7 +918,14 @@ class _StationScreenState extends ConsumerState<StationScreen>
                       ),
                       child: const _SystemGestureGuard(),
                     ),
-                  _buildTopBar(context, state, current, safePadding, isWide),
+                  _buildTopBar(
+                    context,
+                    state,
+                    current,
+                    safePadding,
+                    isWide,
+                    isTvMode: isTvMode,
+                  ),
                 ],
               );
             },
@@ -899,13 +935,42 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
+  void _refreshStationCatalog() {
+    ref.invalidate(stationSearchDiscoveryProvider);
+    unawaited(
+      ref.read(stationSearchDiscoveryProvider.notifier).ensureFetched(),
+    );
+  }
+
+  void _skipStationOnTv(int delta, int currentIndex, int totalCount) {
+    final targetIndex = currentIndex + delta;
+    if (targetIndex < 0 || targetIndex >= totalCount) return;
+    unawaited(ref.read(stationControllerProvider.notifier).skip(delta));
+    // If the pressed button will become disabled at the boundary, keep focus
+    // inside the fixed TV station controls rather than dropping it.
+    if (delta > 0 && targetIndex >= totalCount - 1) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _prevStationFocusNode.canRequestFocus) {
+          _prevStationFocusNode.requestFocus();
+        }
+      });
+    } else if (delta < 0 && targetIndex <= 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _nextStationFocusNode.canRequestFocus) {
+          _nextStationFocusNode.requestFocus();
+        }
+      });
+    }
+  }
+
   Widget _buildTopBar(
     BuildContext context,
     StationState state,
     YtmTrack? current,
     EdgeInsets safePadding,
-    bool isWide,
-  ) {
+    bool isWide, {
+    required bool isTvMode,
+  }) {
     final l10n = context.l10n;
     return Positioned(
       left: safePadding.left,
@@ -946,6 +1011,14 @@ class _StationScreenState extends ConsumerState<StationScreen>
                   ),
                 ),
               ),
+            if (isTvMode)
+              IconButton(
+                key: const Key('station_refresh_btn'),
+                tooltip: l10n.commonRefresh,
+                constraints: kMinTapTargetConstraints,
+                onPressed: _refreshStationCatalog,
+                icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+              ),
             if (current != null)
               // The vertical layout offers "more" in the action rail, which is
               // gone by this point of the transition.
@@ -971,8 +1044,13 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
   }
 
-  Widget _buildWidePager(StationState state, bool lowPowerMode) {
-    return PageView.builder(
+  Widget _buildWidePager(
+    StationState state,
+    bool lowPowerMode, {
+    required bool isTvMode,
+    required EdgeInsets safePadding,
+  }) {
+    final pager = PageView.builder(
       key: const Key('station_page_view'),
       controller: _pageController,
       scrollDirection: Axis.vertical,
@@ -987,6 +1065,127 @@ class _StationScreenState extends ConsumerState<StationScreen>
           onOpenChat: () => _openWideCommentsModal(context, track),
         );
       },
+    );
+    if (!isTvMode || state.items.isEmpty) {
+      return pager;
+    }
+
+    final l10n = context.l10n;
+    final hasMultiple = state.items.length > 1;
+    final hasPrev = hasMultiple && state.index > 0;
+    final hasNext = hasMultiple && state.index < state.items.length - 1;
+    final currentLoaded = state.loadedVideoId == state.current?.videoId;
+    final isLoading =
+        currentLoaded && state.status == StationPlaybackStatus.loading;
+    final hasError =
+        currentLoaded && state.status == StationPlaybackStatus.error;
+    final isPlaying = currentLoaded && state.isPlaying;
+    // Keep TV transport controls outside PageView so repeated skipping never
+    // destroys the focused button and Play/Pause/Retry stays D-pad reachable.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        pager,
+        Positioned(
+          left: safePadding.left + 16,
+          right: safePadding.right + 16,
+          bottom: safePadding.bottom + 18,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  key: const Key('station_prev_btn'),
+                  focusNode: _prevStationFocusNode,
+                  tooltip: l10n.tvStationPrevious,
+                  constraints: kMinTapTargetConstraints,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.14),
+                    disabledBackgroundColor: Colors.white.withValues(
+                      alpha: 0.05,
+                    ),
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: hasPrev
+                      ? () => _skipStationOnTv(
+                          -1,
+                          state.index,
+                          state.items.length,
+                        )
+                      : null,
+                  icon: Icon(
+                    Icons.skip_previous_rounded,
+                    color: hasPrev
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.32),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                IconButton(
+                  key: const Key('station_tv_play_pause_btn'),
+                  tooltip: hasError
+                      ? l10n.commonRetry
+                      : isPlaying
+                      ? l10n.commonPause
+                      : l10n.commonPlay,
+                  constraints: kMinTapTargetConstraints,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.22),
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: () => unawaited(
+                    ref
+                        .read(stationControllerProvider.notifier)
+                        .togglePlayPause(),
+                  ),
+                  icon: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          hasError
+                              ? Icons.refresh_rounded
+                              : isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                        ),
+                ),
+                const SizedBox(width: 16),
+                IconButton(
+                  key: const Key('station_next_btn'),
+                  focusNode: _nextStationFocusNode,
+                  tooltip: l10n.tvStationNext,
+                  constraints: kMinTapTargetConstraints,
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.14),
+                    disabledBackgroundColor: Colors.white.withValues(
+                      alpha: 0.05,
+                    ),
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: hasNext
+                      ? () =>
+                            _skipStationOnTv(1, state.index, state.items.length)
+                      : null,
+                  icon: Icon(
+                    Icons.skip_next_rounded,
+                    color: hasNext
+                        ? Colors.white
+                        : Colors.white.withValues(alpha: 0.32),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -2085,7 +2284,10 @@ class _StationArtwork extends StatelessWidget {
 }
 
 class _StationEmpty extends StatelessWidget {
-  const _StationEmpty();
+  const _StationEmpty({this.isTvMode = false, this.onRetry});
+
+  final bool isTvMode;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -2123,6 +2325,18 @@ class _StationEmpty extends StatelessWidget {
                   color: Colors.white.withValues(alpha: 0.72),
                 ),
               ),
+              if (isTvMode && onRetry != null) ...[
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  key: const Key('station_empty_retry_btn'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(l10n.commonRetry),
+                ),
+              ],
             ],
           ),
         ),
