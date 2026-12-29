@@ -25,6 +25,7 @@ import '../providers/player_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../screens/full_screen_player_screen.dart';
 import 'mini_player.dart';
+import 'sleep_timer_sheet.dart';
 import 'video_surface_view.dart';
 import '../../../station/presentation/controllers/station_controller.dart';
 import '../../../station/presentation/widgets/station_mini_player.dart';
@@ -199,6 +200,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
   @override
   Widget build(BuildContext context) {
     listenCastMessages(context, ref);
+    listenSleepTimerMessages(context, ref);
     // 候補（最後に再生した曲）から実際の曲に替わる時は出現し直さない。
     ref.listen<bool>(miniPlayerVisibleProvider, (prev, next) {
       if (prev == false && next == true) {

@@ -711,6 +711,10 @@
   "menuLyricsSettings": "歌詞設定",
   "menuSleepTimerOff": "解除",
   "menuSleepTimerEndOfTrack": "この曲の終了時",
+  "sleepTimerCancelledByTrackChange": "曲を移動したため、スリープタイマーを解除しました",
+  "@sleepTimerCancelledByTrackChange": {
+    "description": "Message: moving to another song or station turned off the sleep timer set to the end of the track"
+  },
   "menuCreditsUnavailable": "クレジット情報を取得できませんでした",
   "menuCreditsLoading": "クレジットを取得しています",
   "menuPinSyncFailed": "クイックアクセスへの固定の同期に失敗しました",
@@ -2088,6 +2092,15 @@
     "placeholders": {
       "count": {
         "type": "int"
+      }
+    }
+  },
+  "menuNotAddedHiddenExplicit": "「{setting}」がオンのため、追加しませんでした",
+  "@menuNotAddedHiddenExplicit": {
+    "description": "露骨な表現を含む曲の非表示設定によりキューへ追加しなかった時の通知。{setting}は設定項目名",
+    "placeholders": {
+      "setting": {
+        "type": "String"
       }
     }
   },

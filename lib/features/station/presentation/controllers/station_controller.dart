@@ -34,8 +34,9 @@ enum _LiveVideoStart { started, unavailable, offAir, refused }
 /// Dedicated live station player sharing [AudioBackend] and
 /// [VideoPlaybackBackend] with [PlayerController] under [playbackOwnerProvider].
 class StationController extends Notifier<StationState> {
-  /// Delay after vertical paging stops before auto-playing the settled station.
-  static const Duration settleDelay = Duration(milliseconds: 500);
+  /// How long a station has to stay the shown one before it starts to load, so
+  /// that those flicked past are left out. Every millisecond is waited for.
+  static const Duration settleDelay = Duration(milliseconds: 150);
 
   /// Delay before retrying live stream resolution on transient empty response.
   @visibleForTesting
@@ -127,6 +128,10 @@ class StationController extends Notifier<StationState> {
   bool _resumeOnReturn = false;
   bool _ducked = false;
 
+  /// The sleep timer stopped the loaded station. Its stream is gone, so the
+  /// next play starts it again, and late backend events are ignored (#308).
+  bool _needsRestart = false;
+
   @override
   StationState build() {
     _backend = ref.watch(audioBackendProvider);
@@ -136,6 +141,8 @@ class StationController extends Notifier<StationState> {
     final ownerNotifier = ref.read(playbackOwnerProvider.notifier);
     Future<void> releaseCallback() => _releaseBackendsForSong();
     ownerNotifier.registerStationRelease(releaseCallback);
+    Future<void> pauseCallback() => pauseForSleepTimer();
+    ownerNotifier.registerStationPause(pauseCallback);
 
     ref.listen(stationCatalogProvider, (_, catalog) => _applyCatalog(catalog));
     ref.listen(playbackOwnerProvider, (_, owner) {
@@ -147,6 +154,7 @@ class StationController extends Notifier<StationState> {
     });
     ref.onDispose(() {
       ownerNotifier.unregisterStationRelease(releaseCallback);
+      ownerNotifier.unregisterStationPause(pauseCallback);
       _generation++;
       _visibilityGeneration++;
       _settleTimer?.cancel();
@@ -235,6 +243,7 @@ class StationController extends Notifier<StationState> {
         !_owns ||
         !state.isActive ||
         _isSuppressingBackendEvents ||
+        _needsRestart ||
         fromVideo != state.isUsingVideoBackend) {
       return;
     }
@@ -359,7 +368,7 @@ class StationController extends Notifier<StationState> {
   }
 
   Future<void> _applyVideoSurfaceVisibility(bool visible) async {
-    if (!ref.mounted || !_owns || !state.isActive) return;
+    if (!ref.mounted || !_owns || !state.isActive || _needsRestart) return;
     final track = state.loadedTrack;
     if (track == null) return;
 
@@ -555,6 +564,29 @@ class StationController extends Notifier<StationState> {
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
   }
 
+  /// Stops the station when the sleep timer runs out, whether it plays or is
+  /// still starting. Nothing but a new play request starts it again.
+  Future<void> pauseForSleepTimer() async {
+    // The release stops everything by itself. A new generation would make it
+    // stale and leave the station half released.
+    if (!ref.mounted || _isReleasing) return;
+    _generation++;
+    _visibilityGeneration++;
+    _pauseRequests++;
+    _settleTimer?.cancel();
+    _liveStreamCancelToken?.cancel('sleep_timer');
+    _resumeOnReturn = false;
+    if (!_owns || !state.isActive) return;
+    _backend.cancelPendingInterruptionResume();
+    if (state.status == StationPlaybackStatus.error) return;
+    _needsRestart = true;
+    state = state.copyWith(
+      status: StationPlaybackStatus.paused,
+      clearError: true,
+    );
+    await _stopCurrentStationBackendQuietly();
+  }
+
   /// Prepends [temporary] before [catalog] without duplicates.
   static List<YtmTrack> _mergeItems(
     YtmTrack? temporary,
@@ -695,6 +727,7 @@ class StationController extends Notifier<StationState> {
     );
     if (state.loadedVideoId == track.videoId &&
         _owns &&
+        !_needsRestart &&
         state.status != StationPlaybackStatus.error) {
       _visitOf(track).opened = true;
       if (state.isPlaying) {
@@ -751,7 +784,7 @@ class StationController extends Notifier<StationState> {
     if (state.loadedVideoId == current.videoId && _owns) {
       if (state.isPlaying) {
         await _pauseLoaded();
-      } else if (state.status == StationPlaybackStatus.error) {
+      } else if (_needsRestart || state.status == StationPlaybackStatus.error) {
         _recoveryAttempts = 0;
         await _playIndex(state.index, skipOffAir: false);
       } else {
@@ -768,7 +801,7 @@ class StationController extends Notifier<StationState> {
     if (!state.isActive || !_owns) return;
     if (state.isPlaying) {
       await _pauseLoaded();
-    } else if (state.status == StationPlaybackStatus.error) {
+    } else if (_needsRestart || state.status == StationPlaybackStatus.error) {
       _recoveryAttempts = 0;
       final loadedIndex = state.items.indexWhere(
         (t) => t.videoId == state.loadedVideoId,
@@ -865,6 +898,7 @@ class StationController extends Notifier<StationState> {
     }
 
     if (!ref.mounted || isStale()) return;
+    _needsRestart = false;
     state = state.copyWith(
       status: StationPlaybackStatus.idle,
       clearLoaded: true,
@@ -932,6 +966,7 @@ class StationController extends Notifier<StationState> {
     final step = state.switchStep;
     final generation = ++_generation;
     _visibilityGeneration++;
+    _needsRestart = false;
     if (!recovery) _recoveryAttempts = 0;
     final visit = _visitOf(track);
     if (opened) visit.opened = true;

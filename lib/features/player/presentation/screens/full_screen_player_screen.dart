@@ -69,8 +69,11 @@ import '../providers/video_surface_provider.dart';
 import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
 import '../widgets/player_more_sheet.dart';
+import '../widgets/queue_add_feedback.dart';
 import '../widgets/queue_mini_bar.dart';
 import '../widgets/scrub_seek.dart';
+import '../widgets/sleep_timer_indicator.dart';
+import '../widgets/sleep_timer_sheet.dart';
 import '../widgets/track_artist_album_line.dart';
 import '../widgets/video_surface_view.dart';
 import 'fullscreen_video_screen.dart';
@@ -3248,7 +3251,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_menu_play_next'),
             icon: Icons.skip_next_rounded,
             label: l10n.menuPlayNext,
-            onTap: () => controller.enqueueNext(target),
+            onTap: () {
+              final result = controller.enqueueNext(target);
+              showQueueAddFeedback(presenter, l10n, result, playNext: true);
+            },
           ),
           if (canEditYtmPlaylists(sheetRef))
             PlayerMoreSheetItem(
@@ -3331,11 +3337,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         final isPinned = sheetRef
             .read(ytmQuickAccessPinsProvider.notifier)
             .isPinned(target);
-        final sleepTrailing = playerState.sleepTimerAtTrackEnd
-            ? l10n.menuSleepTimerEndOfTrack
-            : playerState.sleepTimerEndsAt == null
-            ? null
-            : _sleepTimerRemainingLabel(l10n, playerState.sleepTimerEndsAt!);
+        final sleepTrailing = sleepTimerValueLabel(
+          l10n,
+          atTrackEnd: playerState.sleepTimerAtTrackEnd,
+          remaining: controller.sleepTimerRemaining,
+        );
 
         return [
           if (sheetRef.watch(castOfferedProvider))
@@ -3363,7 +3369,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             key: const Key('player_menu_add_to_queue'),
             icon: Icons.queue_music_rounded,
             label: l10n.menuAddToQueue,
-            onTap: () => controller.addToQueue(target),
+            onTap: () {
+              final result = controller.addToQueue(target);
+              showQueueAddFeedback(presenter, l10n, result, playNext: false);
+            },
           ),
           PlayerMoreSheetItem(
             key: const Key('player_more_playback_speed'),
@@ -3539,54 +3548,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             label: l10n.menuSleepTimer,
             trailingText: sleepTrailing,
             selected: playerState.hasSleepTimer,
-            onTap: () => unawaited(_showSleepTimerSheet(context)),
+            onTap: () => unawaited(showSleepTimerSheet(context)),
           ),
-        ];
-      },
-    );
-  }
-
-  String _sleepTimerRemainingLabel(AppLocalizations l10n, DateTime endsAt) {
-    final remaining = endsAt.difference(DateTime.now());
-    if (remaining.inMinutes >= 1) {
-      return l10n.menuSleepTimerRemainingMinutes(remaining.inMinutes);
-    }
-    final seconds = remaining.inSeconds < 0 ? 0 : remaining.inSeconds;
-    return l10n.menuSleepTimerRemainingSeconds(seconds);
-  }
-
-  /// スリープタイマーの選択シート。
-  Future<void> _showSleepTimerSheet(BuildContext context) {
-    final controller = ref.read(playerControllerProvider.notifier);
-    return showPlayerMoreSheet(
-      context,
-      title: context.l10n.menuSleepTimer,
-      titleOnlyHeader: true,
-      itemsBuilder: (sheetContext, sheetRef) {
-        final l10n = sheetContext.l10n;
-        final playerState = sheetRef.watch(playerControllerProvider);
-        return [
-          for (final minutes in const [5, 10, 15, 30, 60])
-            PlayerMoreSheetItem(
-              key: Key('sleep_timer_$minutes'),
-              icon: Icons.timer_outlined,
-              label: l10n.menuSleepTimerMinutes(minutes),
-              onTap: () => controller.setSleepTimer(Duration(minutes: minutes)),
-            ),
-          PlayerMoreSheetItem(
-            key: const Key('sleep_timer_end_of_track'),
-            icon: Icons.skip_next_outlined,
-            label: l10n.menuSleepTimerEndOfTrack,
-            selected: playerState.sleepTimerAtTrackEnd,
-            onTap: controller.setSleepTimerAtTrackEnd,
-          ),
-          if (playerState.hasSleepTimer)
-            PlayerMoreSheetItem(
-              key: const Key('sleep_timer_off'),
-              icon: Icons.timer_off_outlined,
-              label: l10n.menuSleepTimerOff,
-              onTap: controller.clearSleepTimer,
-            ),
         ];
       },
     );
@@ -3725,6 +3688,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       ),
     );
     final showCast = ref.watch(castOfferedProvider);
+    const sleepTimerButton = SleepTimerIndicator.button(
+      key: Key('player_sleep_timer_btn'),
+    );
 
     if (showMediaToggle) {
       return SizedBox(
@@ -3740,6 +3706,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 ),
               ),
               if (showCast) const CastButton(),
+              sleepTimerButton,
               moreButton,
             ],
           ),
@@ -3771,6 +3738,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 closeButton,
                 const Spacer(),
                 if (showCast) const CastButton(),
+                sleepTimerButton,
                 moreButton,
               ],
             ),
