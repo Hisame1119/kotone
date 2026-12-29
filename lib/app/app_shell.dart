@@ -348,6 +348,17 @@ class _AppShellState extends ConsumerState<AppShell> {
                     removeRight: isRtl,
                     child: FocusScope(
                       node: _tvContentFocusGroupNode,
+                      onFocusChange: (hasFocus) {
+                        if (hasFocus &&
+                            _tvContentFocusGroupNode.hasPrimaryFocus) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted &&
+                                _tvContentFocusGroupNode.hasPrimaryFocus) {
+                              _focusTvContentFirst();
+                            }
+                          });
+                        }
+                      },
                       onKeyEvent: _handleTvContentKeyEvent,
                       child: IndexedStack(
                         key: const Key('tv_app_shell_indexed_stack'),

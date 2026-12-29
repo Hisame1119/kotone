@@ -764,6 +764,48 @@ void main() {
           matching: find.byIcon(Icons.more_vert_rounded),
         );
         expect(Focus.of(tester.element(moreIconFinder)).hasFocus, isTrue);
+
+        // Verify YtmTrackTile with an interactive trailingWidget (e.g. playlist add button)
+        // is also reachable via arrowRight and activated via Select on TV (Round 2 M3).
+        var addedCount = 0;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('tv_track_tile_trailing_scope'),
+            overrides: [isTvModeProvider.overrideWithValue(true)],
+            child: MaterialApp(
+              theme: buildYtmDarkTheme(),
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: kAppLocalizationsDelegates,
+              home: TvInputHost(
+                child: Scaffold(
+                  body: YtmTrackTile(
+                    track: _tvSong,
+                    trailingWidget: IconButton(
+                      key: const Key('test_trailing_add_btn'),
+                      icon: const Icon(Icons.add_rounded),
+                      onPressed: () => addedCount++,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final trailingTileTitle = find.text(_tvSong.title);
+        Focus.of(tester.element(trailingTileTitle)).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump(const Duration(milliseconds: 80));
+        final addIconFinder = find.descendant(
+          of: find.byKey(const Key('test_trailing_add_btn')),
+          matching: find.byIcon(Icons.add_rounded),
+        );
+        expect(Focus.of(tester.element(addIconFinder)).hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.select);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(addedCount, 1);
       },
     );
 

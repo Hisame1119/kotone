@@ -38,14 +38,14 @@
 
 | # | 受け入れ条件 | 手段 | 結果 | 証跡 |
 | :--- | :--- | :--- | :--- | :--- |
-| A1 | Android 本体 UI 一本化・旧 5 画面削除 | ウィジェットテスト `test/features/tv/tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229120807.md` |
-| A2 | 実機 `960×540` ワイド固定・保存値耐性・横画面スイッチ非表示 | 単体・ウィジェットテスト `test/features/tv/tv_platform_test.dart`, `tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229120807.md` |
-| A3 | 折りたたみ左サイドレール（`64dp`⇔`216dp`）・ミニプレイヤー下端／帯内中央寄せ（LTR/RTL）・グラデーション非重複・サブ画面オーバースキャン | 単体・ウィジェットテスト `tv_platform_test.dart`, `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229120807.md` |
-| A4 | D-pad フォーカス枠・ミニプレイヤー往復・全画面／ドロワー `ExcludeFocus`・シーク ±10 秒・検索欄／スライダー離脱・フォーカス復元 | ウィジェットテスト `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229120807.md` |
-| A5 | ステーション連続切替（フォーカス維持）・更新／再試行ボタン・Back 一元調停（ワイドコメントシート／サブ画面／ドロワー／終了確認） | ウィジェットテスト `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229120807.md` |
-| A6 | Android 準拠歌詞ドロワー・TV 文字拡大 1.25x・Unison 常時帰属バー（RTL `ar`・1.3x オーバーフローなし） | ウィジェットテスト `tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229120807.md` |
-| A7 | 既存設定へのスマホ連携ログイン（未ログイン時のみ）＆ TV 自己更新確認統合 | ウィジェットテスト `tv_shell_widget_test.dart`・単体テスト `tv_login_*`, `tv_apk_updater_test.dart` | PASS | `docs/verifications/verify-20261229120807.md` |
-| A8 | 既存スマホ UI・多言語 18 ロケール・リポジトリ全テスト回帰なし | `pwsh ~/Developments/.ai/scripts/ai-verify.ps1`（`format` / `analyze` / 全 `flutter test`） | PASS | `docs/verifications/verify-20261229120807.md` |
+| A1 | Android 本体 UI 一本化・旧 5 画面削除 | ウィジェットテスト `test/features/tv/tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229121450.md` |
+| A2 | 実機 `960×540` ワイド固定・保存値耐性・横画面スイッチ非表示 | 単体・ウィジェットテスト `test/features/tv/tv_platform_test.dart`, `tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229121450.md` |
+| A3 | 折りたたみ左サイドレール（`64dp`⇔`216dp`）・ミニプレイヤー下端／帯内中央寄せ（LTR/RTL）・グラデーション非重複・サブ画面オーバースキャン | 単体・ウィジェットテスト `tv_platform_test.dart`, `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229121450.md` |
+| A4 | D-pad フォーカス枠・ミニプレイヤー往復・全画面／ドロワー `ExcludeFocus`・シーク ±10 秒・検索欄／スライダー離脱・フォーカス復元 | ウィジェットテスト `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229121450.md` |
+| A5 | ステーション連続切替（フォーカス維持）・更新／再試行ボタン・Back 一元調停（ワイドコメントシート／サブ画面／ドロワー／終了確認） | ウィジェットテスト `tv_shell_widget_test.dart`（`sendKeyEvent`） | PASS | `docs/verifications/verify-20261229121450.md` |
+| A6 | Android 準拠歌詞ドロワー・TV 文字拡大 1.25x・Unison 常時帰属バー（RTL `ar`・1.3x オーバーフローなし） | ウィジェットテスト `tv_shell_widget_test.dart` | PASS | `docs/verifications/verify-20261229121450.md` |
+| A7 | 既存設定へのスマホ連携ログイン（未ログイン時のみ）＆ TV 自己更新確認統合 | ウィジェットテスト `tv_shell_widget_test.dart`・単体テスト `tv_login_*`, `tv_apk_updater_test.dart` | PASS | `docs/verifications/verify-20261229121450.md` |
+| A8 | 既存スマホ UI・多言語 18 ロケール・リポジトリ全テスト回帰なし | `pwsh ~/Developments/.ai/scripts/ai-verify.ps1`（`format` / `analyze` / 全 `flutter test`） | PASS | `docs/verifications/verify-20261229121450.md` |
 | A9 | Google TV 実機確認（全画面見た目・オーバースキャン・折りたたみレール・D-pad 操作・ステーション再生・同期歌詞・スマホ連携ログイン・自己更新） | Google TV 実機での手動確認 | 未検証 | 実機確認残件（PR は `Refs #162`） |
 
 ---
@@ -54,7 +54,8 @@
 
 - **計画監査（独立監査・medium）**: Round 1〜Round 5 の指摘をすべて計画書へ反映し、Round 6 で `APPROVE` を取得（非ブロッキング Low 1 件の TV スナックバー左右マージン二重加算回避も実装済み）。
 - **差分監査（独立監査・medium）**:
-  - Round 1: `REVISE`（High 1 件・Medium 4 件・Low 7 件）→ 全 12 件およびテスト検証で判明した `TvFocusSurface` フォーカス切替時の子再マウント防止・本文 `FocusScope` 分離を修正し、`ai-verify.ps1` 再通過済み。Round 2 再監査実施予定。
+  - Round 1: `REVISE`（High 1 件・Medium 4 件・Low 7 件）→ 全 12 件およびテスト検証で判明した `TvFocusSurface` フォーカス切替時の子再マウント防止・本文 `FocusScope` 分離を修正し、`ai-verify.ps1` 再通過済み。
+  - Round 2: `REVISE`（Medium 1 件: `YtmTrackTile` の操作可能 `trailingWidget` 分割、Low 1 件: `AppShell` `FocusScope` の先頭子フォーカス転送）→ 両件修正＋キー操作テスト追加、`ai-verify.ps1` 再通過済み。Round 3 再監査実施予定。
 
 ---
 

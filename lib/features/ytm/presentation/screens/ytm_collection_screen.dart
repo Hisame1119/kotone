@@ -1056,6 +1056,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                             queueContext: playable,
                             // 編集中は長押しでメニューを開かない（並べ替えと競合させない）。
                             openMenuOnLongPress: false,
+                            trailingIsInteractive: false,
                             trailingWidget: ReorderableDragStartListener(
                               index: index,
                               child: Padding(

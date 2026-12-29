@@ -52,6 +52,7 @@ class YtmTrackTile extends ConsumerStatefulWidget {
     this.queueContext,
     this.onTap,
     this.trailingWidget,
+    this.trailingIsInteractive = true,
     this.openPlayerOnPlay = true,
     this.contentPadding = const EdgeInsets.symmetric(
       horizontal: 16,
@@ -67,6 +68,12 @@ class YtmTrackTile extends ConsumerStatefulWidget {
   final List<YtmTrack>? queueContext;
   final VoidCallback? onTap;
   final Widget? trailingWidget;
+
+  /// Whether [trailingWidget] contains a focusable control (e.g. an Add
+  /// [IconButton]). When `true` (default), Google TV renders it as a focusable
+  /// sibling next to the row's [InkWell] so D-pad Right reaches it. Set to
+  /// `false` for non-focusable decorations such as drag handles.
+  final bool trailingIsInteractive;
   final bool openPlayerOnPlay;
   final EdgeInsetsGeometry contentPadding;
 
@@ -130,8 +137,6 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     );
 
     final isTvMode = ref.watch(isTvModeProvider);
-    final splitTrailingForTv =
-        isTvMode && widget.trailingWidget == null && track.isPlayable;
 
     final onTapAction = track.isEpisode && !widget.playEpisodesDirectly
         ? () => unawaited(showYtmEpisode(context, track))
@@ -166,6 +171,11 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
         ),
       ),
     );
+
+    final Widget? trailingForTv = widget.trailingWidget != null
+        ? (widget.trailingIsInteractive ? widget.trailingWidget : null)
+        : (track.isPlayable ? buildMoreButton() : null);
+    final splitTrailingForTv = isTvMode && trailingForTv != null;
 
     final mainContentRow = Row(
       children: [
@@ -309,7 +319,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
               ),
               Padding(
                 padding: EdgeInsetsDirectional.only(end: endPad),
-                child: buildMoreButton(),
+                child: trailingForTv,
               ),
             ],
           ),
