@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -48,9 +49,11 @@ class _Api
   bool searchFails = false;
   int searchCalls = 0;
   final List<String> history = [];
+  Completer<void>? homeGate;
 
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async {
+    await homeGate?.future;
     if (homeFails) throw Exception('offline');
     return home;
   }
@@ -253,6 +256,42 @@ void main() {
       await ensure();
       await _flush();
       expect(listed(), ['found']);
+    });
+
+    test('a failure of the account before is no answer for the next', () async {
+      api.homeFails = true;
+      container = start();
+      await _flush();
+      api
+        ..homeFails = false
+        ..homeGate = Completer<void>()
+        ..home = [
+          _shelf([_station('s1')]),
+        ];
+      (container.read(authControllerProvider.notifier) as _Auth).use('b');
+      final ensured = ensure();
+      await _flush();
+      expect(api.searchCalls, 0);
+      api.homeGate!.complete();
+      await ensured;
+      await _flush();
+      expect(api.searchCalls, 0);
+      expect(listed(), ['s1']);
+    });
+
+    test('a forced request does not wait for the slow home page', () async {
+      final slow = api.homeGate = Completer<void>();
+      container = start();
+      unawaited(ensure());
+      await _flush();
+      api
+        ..homeGate = null
+        ..home = [
+          _shelf([_station('s1')]),
+        ];
+      await ensure(force: true).timeout(const Duration(seconds: 2));
+      expect(listed(), ['s1']);
+      slow.complete();
     });
 
     test('a failed search is tried again on the next visit', () async {

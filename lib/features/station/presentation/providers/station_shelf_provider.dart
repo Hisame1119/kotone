@@ -33,6 +33,10 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
   DateTime? _refetchedAt;
   Future<void>? _inFlight;
 
+  /// The error the home page had when this account began. It stays visible while
+  /// the page of the new account loads, and is no answer for it.
+  Object? _oldHomeError;
+
   /// Ends the wait for the shown home page when the provider is rebuilt.
   void Function()? _giveUpHome;
 
@@ -60,6 +64,7 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     final ready = ref.watch(authControllerProvider.select((s) => !s.isLoading));
     if (!ready) return const [];
 
+    _oldHomeError = ref.read(ytmHomeShelvesProvider).error;
     ref.listen(ytmHomeShelvesProvider, (_, home) => _onHome(home));
     ref.listen(stationAvailabilityProvider, (_, offAir) {
       _offAir = offAir;
@@ -114,7 +119,10 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
     int generation;
     do {
       generation = _generation;
-      if (force) await _inFlight;
+      if (force) {
+        _giveUpHome?.call();
+        await _inFlight;
+      }
       if (!ref.mounted) return;
       if (generation != _generation) continue;
       await (_inFlight ??= _refetch(generation, force: force));
@@ -131,8 +139,8 @@ class StationShelfNotifier extends Notifier<List<YtmTrack>> {
 
     _giveUpHome = () => complete(null);
     final subscription = ref.listen(ytmHomeShelvesProvider, (_, home) {
-      // An error kept while another account loads is not an answer.
-      if (home.hasError && (!home.isLoading || home.retrying)) {
+      if (home.hasError &&
+          (!home.isLoading || !identical(home.error, _oldHomeError))) {
         complete(null);
       } else if (home.hasValue && !home.isLoading) {
         complete(home.requireValue);

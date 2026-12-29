@@ -90,6 +90,9 @@ class StationController extends Notifier<StationState> {
   _StationVisit? _visit;
   Timer? _watchTimer;
 
+  /// Pauses asked for so far. The backend reports a pause only later.
+  int _pauseRequests = 0;
+
   /// Recovery counter for the current station.
   int _recoveryAttempts = 0;
 
@@ -197,6 +200,7 @@ class StationController extends Notifier<StationState> {
     _pauseRequestedSub = _backend.pauseRequestedStream.listen((_) {
       if (!_owns || !state.isActive || !state.isUsingVideoBackend) return;
       _resumeOnReturn = false;
+      _pauseRequests++;
       unawaited(_videoBackend.pause());
     });
     _duckingSub = _backend.audioDuckingStream.listen((ducked) {
@@ -553,6 +557,7 @@ class StationController extends Notifier<StationState> {
   }
 
   Future<void> _pauseLoaded() {
+    _pauseRequests++;
     _backend.cancelPendingInterruptionResume();
     _resumeOnReturn = false;
     return state.isUsingVideoBackend ? _videoBackend.pause() : _backend.pause();
@@ -658,6 +663,7 @@ class StationController extends Notifier<StationState> {
       state = state.copyWith(autoPlayArmed: next != null && wasArmed);
     }
     final generation = _generation;
+    final pauseRequests = _pauseRequests;
     await hidden.hide(track);
     if (!ref.mounted) return;
     _applyCatalog(ref.read(stationCatalogProvider));
@@ -665,6 +671,7 @@ class StationController extends Notifier<StationState> {
     if (next != null &&
         play &&
         generation == _generation &&
+        pauseRequests == _pauseRequests &&
         _owns &&
         state.status != StationPlaybackStatus.paused &&
         state.current?.videoId == next.videoId) {
