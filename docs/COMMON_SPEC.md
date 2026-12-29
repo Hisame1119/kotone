@@ -93,7 +93,8 @@
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
 | 認証情報 | `AuthCredentialStore`（IO: `flutter_secure_storage`、Keychain `first_unlock`）・`IosDiscordCredentialStore`（キー `ios_discord_pair_credentials_v1`、Keychain `first_unlock`） | SharedPreferences やログ・設定バックアップへ出さない |
 | 設定 | 各設定プロバイダ（SharedPreferences） | バックアップは `SettingsBackupService.allowedKeys` の明示許可リストだけ（動画画質設定 `video_quality_v1`・Android Discord Presence 設定 `discord_presence_enabled_v1`・iOS Discord Presence 設定 `ios_discord_presence_enabled_v1` を含む。stale 記録 `discord_presence_dirty_v1` と iOS ペアリング資格情報は端末内のみで対象外）。`getKeys()` で走査しない。新しい設定をバックアップ対象にするなら許可リストと検証を同じ変更で足す |
-| YouTube Music 再生履歴 | サーバー（`fetchPlaybackHistory`） | 公式履歴は書き換えない。表示上の尺だけ記録で補正する |
+| YouTube Music 再生履歴 | サーバー（`fetchPlaybackHistory`） | 公式履歴は書き換えない（例外は利用者による削除だけ。`PlayerController.removeFromHistory`、#301）。表示上の尺だけ記録で補正する |
+| クイックアクセスで「興味なし」にした項目 | `quickAccessHiddenProvider`（アカウント別、`ytm_quick_access_hidden_v1_*`、最大 200） | 自動補充の候補から除くだけで、固定は常に出す。画面側で個別に隠さない |
 
 ### 2.2 永続化順序・原子的更新・汚染防止
 
@@ -128,11 +129,16 @@
   - 再開位置: YouTube Music は視聴済みの割合（整数）しか返さないため、1〜99% は総尺 × 割合、0%・100%・尺不明は先頭から（`YtmEpisodeProgress.resumePositionMs`）。`playTrack(startPositionMs:)` は渡した曲自身の位置で、尺以上なら 0 にする。履歴の視聴区間には渡さない（実際の再生位置から作られる）。
   - 並べ替え・絞り込みは応答のチップのトークンを使う。絞り込みのトークンは、それを返した応答の並び順を引き継ぐため、絞り込みなしの応答のチップ（`_controls`）から取る。「ダウンロード済み」だけは端末側で絞る。
   - 「後で視聴するエピソード」はプレイリスト `SE` の編集。変更は `SavedEpisodesNotifier.setSaved` だけを通す（取得から送信までを 1 件ずつ・同じアカウントの間だけ行う）。変更後の状態は `savedEpisodesProvider` を先に見る。再生済みの回を保存する時は、公式と同じく先に未再生へ戻す。
+  - 棚からの削除と「興味なし」（#301）: 「〈棚名〉から削除」は、公式に削除がある再生履歴と、アプリだけで持つ記録（端末内の最近再生、ステーション履歴）にだけ出す。クイックアクセスは「興味なし」で、公式のトークン（`YtmTrack.notInterestedToken`）がある項目だけ。ほかの棚にはどちらも出さない。
+    - 履歴の曲を並べる画面は `YtmHistoryScope`（`ytm_menu_origin.dart`）で包む。行やカードには引数を足さない。
+    - 公式履歴の削除は `YtmFeedbackApi.removeFromPlaybackHistory`。履歴を取り直し、その曲の全トークンを送る。削除後も数秒は古い応答が返るので、`HistoryRemovals` が完了から 1 分は表示から除く。この端末で直近 15 分以内に再生した曲だけは、その再生から 15 分まで、遅れて載った記録をもう一度消す。それ以外は再送しない（他の端末の新しい再生を消さないため）。
+    - 失敗したら対象の曲だけを元の位置へ戻す。一覧全体を古い写しに戻さない。
+    - 「興味なし」の項目は、この端末での再生・固定、他の端末での再生（公式履歴の並びで判断、曲だけ）で戻す。まとまりを再生する入口を足すときは `onCollectionPlayed` を呼ぶか、`YtmPlaySourceScope` で包む。
   - エピソードは新しくクイックアクセスに固定できない（メニューに出さず、`togglePin` でも拒否）。旧版で固定済みのものは残し、解除だけできる。
 - ステーション・配信中ライブ（#93）: 一覧の LIVE バッジから `YtmTrack.liveKind`（`station` / `live`、`isLiveStream`）を判定する（`YtmInnerTubeParser.liveKindOf`、ラベル「ステーション」は `hl: ja` 固定前提）。画面から選んだライブ配信は `playTrack` の先頭で `stationOpenRequestProvider` へ渡し、曲の状態・キューに触れない（`routeLiveToStation`、既定 true）。キュー内の遷移（次へ・前へ・キュー選択・自動再生・完了時）は `routeLiveToStation: false` で、ライブは現行どおり長さ 0 秒で次へ進む。明示キュー・`playQueue`・次に再生／キューに追加・ダウンロード（`downloadTrack` / `downloadTracks`）からライブ配信を除く。曲メニューでもキュー・プレイリスト・ダウンロード・ミックスを出さない。
   - 再生エンジン（`AudioBackend`）は曲と共用し、`playbackOwnerProvider`（`song` / `station`）で所有者を決める。`PlayerController` はステーション所有中、バックエンドの購読 7 本をすべて読み捨てる。ステーションへ渡すときは `suspendForStation()`（一時停止・位置保存・読み直しの印）、曲へ戻るときは次の再生で音源を決め直して保存位置から再開する（`_reloadAfterStation`。期限切れの取り直し `_recoverExpiredStream` は使わない）。読み直し待ちのシークは位置の更新だけ。
   - OS の再生要求は、ステーション所有中と曲の読み直し待ちの間だけ `setRemotePlayHandledExternally(true)` で `playRequestedStream` へ流し、所有者が再生する。アプリ内の再生は `playFromBackend()` で外部処理の判定を通らない。ライブは `setAudioSource(isLive: true)` で長さとシーク操作を出さない。
-  - ステーションの音源は `YtmLiveStreamApi.resolveLiveAudioStream`（匿名経路、HLS の音声だけのプレイリスト、Premium・代替曲なし）、映像は `YtmVideoStreamApi.resolveLiveVideoStream`。匿名の経路でストリームが得られず `LOGIN_REQUIRED` が混ざった時だけ、ログイン中ならログイン経路（`SignedInLiveResolver.resolveLiveHls`）で HLS マスターを取る（#104）。URL のパスの `n` は曲と同じ解読器で変換し、Cookie と認証ヘッダーは `player` の要求以外に付けない。曲の連続失敗回数と解決の順番待ちには関わらせない。それでも取れなければ `YtmLiveRefusedException` を投げ、`StationController` は配信確認と音声の取得を省いて 0.8 秒後に 1 回だけ取り直す。履歴は音が出た時点で 1 再生 1 回（ステーション履歴 `station_history_v1`、端末内の最近再生、ログイン中は YouTube Music の開始記録のみ）。
+  - ステーションの音源は `YtmLiveStreamApi.resolveLiveAudioStream`（匿名経路、HLS の音声だけのプレイリスト、Premium・代替曲なし）、映像は `YtmVideoStreamApi.resolveLiveVideoStream`。匿名の経路でストリームが得られず `LOGIN_REQUIRED` が混ざった時だけ、ログイン中ならログイン経路（`SignedInLiveResolver.resolveLiveHls`）で HLS マスターを取る（#104）。URL のパスの `n` は曲と同じ解読器で変換し、Cookie と認証ヘッダーは `player` の要求以外に付けない。曲の連続失敗回数と解決の順番待ちには関わらせない。それでも取れなければ `YtmLiveRefusedException` を投げ、`StationController` は配信確認と音声の取得を省いて 0.8 秒後に 1 回だけ取り直す。履歴は音が出た時点で 1 再生 1 回（ステーション履歴 `station_history_v1`。画面の「その他」から消せる。消した局は、表示中・再生中なら移るまで一覧に残す。端末内の最近再生、ログイン中は YouTube Music の開始記録のみ）。
   - ステーション一覧（#112）: 固定→ホーム（今の棚の局、`stationShelfProvider` が覚えた局）→履歴→検索の順で重複除去し、ステーション以外は入れない。ホーム取得（`fetchHome`）は初回応答の棚数によらず続きを辿り、「一緒に聴く」棚が入った時点で止める（上限4ページ・棚24件、続きの失敗時はそこまでで返す）。続き応答は旧形式 `sectionListContinuation` と新形式 `appendContinuationItemsAction` の両方を読む。`stationShelfProvider` はホームに出た局をアカウントごとに最大60局、`YtmFeedCacheStore`（`stations`、90日）へ保存し、配信終了の局を外す。アカウントの切り替え中（`AsyncValue.isLoading`）の値は前のアカウントのものなので取り込まない。ステーションの画面を開いた時、ホームに局が無ければ30分に1回まで取り直し、局だけを使う（#295）。検索発見は「ステーション」1語を未ログイン扱い（`YtmSignedOutSearchApi`。Web 版だけは通常の検索）・動画の絞り込み（`YtmSearchFilter.videos`）で行い、見つかれば6時間、0件成功は10分だけ保持する。先頭と末尾は循環し（#288。縦型・16:9・ワイドのスワイプと、ロック画面・イヤホンの次へ・前へ。1 件のときは送らない。TV の画面は端で止まる）、高速連続スワイプでは最後に止まった位置だけ再生し、件数は `現在 / 総数` を表示する。診断ログ（`[home]` / `[station]`）に取得元別件数（判定前後）・続き取得の有無・対象棚有無の真偽値を恒常的に残し、棚タイトル・曲名・videoId・URL・認証情報は出さない（個人化棚のタイトルには曲名・アーティスト名・表示名が入り得るため）。
   - 配信していない局（#295）: 判定は `YtmLiveAvailabilityApi.checkLiveAvailability` だけで行い、全経路が終了・録画・休止を示した時だけ `offAir` とする。429・通信エラー・未知の status は `unknown`、`LOGIN_REQUIRED` は `refused` で、どちらも一覧から外さない。`stationAvailabilityProvider` が結果をメモリに 30 分持ち、`stationCatalogProvider` が `offAir` の局を外す（固定した局は残す。表示中・再生中の局は離れるまで `StationController` が残す。履歴は消さない）。確認はステーションページでは再生が始まった後、TV では一覧を開いた時に、最大 4 局を 1 件ずつ行い、拒否されたら 10 分休む。オフライン・省電力・発熱・TV キャスト中は行わない。再生時は 1 回目の解決失敗後に確かめ、`offAir` なら同じ向きの次の局へ最大 5 局まで飛ばす。固定した局・名指しで開いた局・再生中に終わった局は飛ばさず `stationOffAir` を表示する。
 - 音源の決定（`_resolveAndStartAudio`）: 明示 URL（`overrideStreamUrl`）＞ダウンロード済み音源（`OfflineMediaStore.resolvePlaybackUrl`、`_isPlayingOfflineTrack = true`）＞ストリーミング（`resolveAudioStream`）。ダウンロード済み音源を使う時は、差し替えの前に記録から確定尺を作る。
@@ -234,6 +240,7 @@
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |
 | 再生中の…メニュー | `showPlayerMoreSheet`（`player_more_sheet.dart`） |
 | まとまりのメニュー | `showLibraryCollectionMenu`／`showYtmItemMenu`（`library_collection_menu.dart`） |
+| 履歴からの削除・「興味なし」 | `YtmHistoryScope`（`ytm_menu_origin.dart`）、`removeYtmTrackFromHistory`／`markYtmItemNotInterested`（`ytm_item_removal.dart`） |
 | アーティスト・アルバムへ移動 | `goToTrackArtist`／`goToTrackAlbum`（`ytm_track_navigation.dart`） |
 | プレイリストへ追加 | `showAddToPlaylistSheet`（`ytm_playlist_actions.dart`） |
 | 歌詞のタイミング調整欄（曲別・全体） | `LyricsOffsetControl`、数値の書式は `formatSignedOffset`／`formatSignedOffsetMs`（`lib/features/lyrics/presentation/widgets/lyrics_offset_control.dart`） |

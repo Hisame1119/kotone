@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Bu yayın için açıklama yok",
   "stationOpenLiveChat": "Canlı sohbeti aç",
   "stationViewerCount": "{count, plural, one{{count} izleyici} other{{count} izleyici}}",
-  "stationChatJumpToLatest": "En yeni mesajlara git"
+  "stationChatJumpToLatest": "En yeni mesajlara git",
+  "menuRemoveFromShelf": "“{title}” listesinden kaldır",
+  "menuRemovedFromShelf": "“{title}” listesinden kaldırıldı",
+  "menuRemoveFromShelfFailed": "“{title}” listesinden kaldırılamadı",
+  "menuNotInterested": "İlgilenmiyorum",
+  "menuNotInterestedDone": "Artık hızlı erişimde gösterilmeyecek",
+  "menuNotInterestedFailed": "“İlgilenmiyorum” olarak işaretlenemedi",
+  "stationHistoryTitle": "İstasyon geçmişi"
 }

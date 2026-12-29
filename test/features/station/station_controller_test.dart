@@ -14,6 +14,7 @@ import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/station/data/station_history_store.dart';
 import 'package:ytm_lyrics_ios/features/station/domain/station_models.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 import 'package:ytm_lyrics_ios/features/station/presentation/providers/station_catalog_providers.dart';
@@ -562,6 +563,60 @@ void main() {
       expect(state.taskFor('station_1'), isNull);
       expect(state.taskFor('station_2'), isNull);
       expect(state.taskFor('live_x'), isNull);
+    });
+
+    test('removing the playing station keeps it until another one is shown '
+        '(#301)', () async {
+      await const StationHistoryStore().save([_station1, _station2, _station3]);
+      final fresh = ProviderContainer(
+        overrides: [
+          onlineCheckerProvider.overrideWithValue(() async => true),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          audioBackendProvider.overrideWithValue(backend),
+          // Listed for nothing but the history.
+          stationUnfilteredCatalogProvider.overrideWith(
+            (ref) => ref.watch(stationHistoryProvider),
+          ),
+        ],
+      );
+      addTearDown(fresh.dispose);
+      StationState station() => fresh.read(stationControllerProvider);
+      List<String> items() => [for (final t in station().items) t.videoId];
+      final controller = fresh.read(stationControllerProvider.notifier);
+      await _flush();
+      await controller.ensurePlayingCurrent();
+      await controller.skip(1);
+      await _flush();
+      final playing = station().loadedVideoId!;
+      expect(station().temporary, isNull);
+      final before = items();
+      final index = station().index;
+
+      await fresh.read(stationHistoryProvider.notifier).remove(playing);
+      await _flush();
+      expect(items(), before);
+      expect(station().index, index);
+      expect(station().loadedVideoId, playing);
+      expect(station().status, StationPlaybackStatus.playing);
+      final saved = await const StationHistoryStore().load();
+      expect(saved.map((t) => t.videoId), isNot(contains(playing)));
+
+      await controller.skip(1);
+      await _flush();
+      expect(station().loadedVideoId, isNot(playing));
+      expect(station().status, StationPlaybackStatus.playing);
+      expect(items(), isNot(contains(playing)));
+      expect(items(), hasLength(2));
+    });
+
+    test('a station removed right after the start stays removed', () async {
+      await const StationHistoryStore().save([_station1, _station2]);
+      final fresh = ProviderContainer();
+      addTearDown(fresh.dispose);
+      await fresh.read(stationHistoryProvider.notifier).remove('station_1');
+      expect(fresh.read(stationHistoryProvider).map((t) => t.videoId), [
+        'station_2',
+      ]);
     });
 
     test('ステーション以外のライブはステーション履歴に入れない', () async {

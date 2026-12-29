@@ -263,6 +263,7 @@ class YtmTrack {
     this.isPinned = false,
     this.pinFeedbackToken,
     this.unpinFeedbackToken,
+    this.notInterestedToken,
     this.isExplicit = false,
     this.liveKind = YtmLiveKind.none,
     this.episodeBrowseId,
@@ -365,6 +366,9 @@ class YtmTrack {
 
   /// YouTube Music サーバー上でピン留め解除するための feedbackToken。一時的な値。
   final String? unpinFeedbackToken;
+
+  /// Feedback token of "Not interested". Transient like the pin tokens.
+  final String? notInterestedToken;
 
   /// YouTube Music の Explicit（E マーク）バッジが付いているか。
   final bool isExplicit;
@@ -517,6 +521,7 @@ class YtmTrack {
     bool? isPinned,
     String? pinFeedbackToken,
     String? unpinFeedbackToken,
+    String? notInterestedToken,
     bool? isExplicit,
     YtmLiveKind? liveKind,
     String? episodeBrowseId,
@@ -542,6 +547,7 @@ class YtmTrack {
       isPinned: isPinned ?? this.isPinned,
       pinFeedbackToken: pinFeedbackToken ?? this.pinFeedbackToken,
       unpinFeedbackToken: unpinFeedbackToken ?? this.unpinFeedbackToken,
+      notInterestedToken: notInterestedToken ?? this.notInterestedToken,
       isExplicit: isExplicit ?? this.isExplicit,
       likeCount: clearLikeCount ? null : (likeCount ?? this.likeCount),
       videoId: videoId ?? this.videoId,

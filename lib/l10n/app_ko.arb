@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "이 스트림에는 설명이 없어요",
   "stationOpenLiveChat": "실시간 채팅 열기",
   "stationViewerCount": "{count, plural, other{{count}명 시청 중}}",
-  "stationChatJumpToLatest": "최신 메시지로 이동"
+  "stationChatJumpToLatest": "최신 메시지로 이동",
+  "menuRemoveFromShelf": "“{title}”에서 삭제",
+  "menuRemovedFromShelf": "“{title}”에서 삭제했어요",
+  "menuRemoveFromShelfFailed": "“{title}”에서 삭제할 수 없어요",
+  "menuNotInterested": "관심 없음",
+  "menuNotInterestedDone": "빠른 액세스에 표시하지 않을게요",
+  "menuNotInterestedFailed": "관심 없음으로 표시할 수 없어요",
+  "stationHistoryTitle": "스테이션 기록"
 }

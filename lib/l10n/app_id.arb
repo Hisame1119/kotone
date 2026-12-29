@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Tidak ada deskripsi untuk siaran ini",
   "stationOpenLiveChat": "Buka obrolan langsung",
   "stationViewerCount": "{count, plural, other{{count} menonton}}",
-  "stationChatJumpToLatest": "Ke pesan terbaru"
+  "stationChatJumpToLatest": "Ke pesan terbaru",
+  "menuRemoveFromShelf": "Hapus dari \"{title}\"",
+  "menuRemovedFromShelf": "Dihapus dari \"{title}\"",
+  "menuRemoveFromShelfFailed": "Tidak dapat menghapus dari \"{title}\"",
+  "menuNotInterested": "Tidak tertarik",
+  "menuNotInterestedDone": "Tidak akan ditampilkan lagi di akses cepat",
+  "menuNotInterestedFailed": "Tidak dapat menandai sebagai tidak tertarik",
+  "stationHistoryTitle": "Riwayat stasiun"
 }

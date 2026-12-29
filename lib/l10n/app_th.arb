@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "ไม่มีคำอธิบายสำหรับสตรีมนี้",
   "stationOpenLiveChat": "เปิดแชทสด",
   "stationViewerCount": "{count, plural, other{กำลังดู {count} คน}}",
-  "stationChatJumpToLatest": "ไปที่ข้อความล่าสุด"
+  "stationChatJumpToLatest": "ไปที่ข้อความล่าสุด",
+  "menuRemoveFromShelf": "ลบออกจาก \"{title}\"",
+  "menuRemovedFromShelf": "ลบออกจาก \"{title}\" แล้ว",
+  "menuRemoveFromShelfFailed": "ลบออกจาก \"{title}\" ไม่ได้",
+  "menuNotInterested": "ไม่สนใจ",
+  "menuNotInterestedDone": "จะไม่แสดงในการเข้าถึงด่วนอีก",
+  "menuNotInterestedFailed": "ทำเครื่องหมายว่าไม่สนใจไม่ได้",
+  "stationHistoryTitle": "ประวัติสถานี"
 }

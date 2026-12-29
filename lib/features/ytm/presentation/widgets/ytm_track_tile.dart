@@ -24,6 +24,8 @@ import 'library_collection_menu.dart';
 import 'ytm_browse_sheet.dart';
 import 'ytm_episode_actions.dart';
 import 'mix_icon.dart';
+import 'ytm_item_removal.dart';
+import 'ytm_menu_origin.dart';
 import 'ytm_menu_sheet.dart';
 import 'ytm_playlist_actions.dart';
 import 'ytm_track_navigation.dart';
@@ -40,6 +42,8 @@ enum _TrackMenuAction {
   toggleSavedForLater,
   addToPlaylist,
   removeFromPlaylist,
+  removeFromHistory,
+  notInterested,
   startMix,
   share,
 }
@@ -362,6 +366,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     }
     if (track.isPlayable) {
       final rect = _measureArtworkRect();
+      YtmPlaySourceScope.notePlayed(context, ref);
       unawaited(
         ref
             .read(playerControllerProvider.notifier)
@@ -380,7 +385,8 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
 /// ホームの長押しと同じ形のシートで出す。
 ///
 /// Pass [episode] when its saved state is known. [showGoToEpisode] is false on
-/// the detail page itself.
+/// the detail page itself. [notInterestedToken] adds "Not interested" for quick
+/// access.
 Future<void> showYtmTrackMenu(
   BuildContext context,
   WidgetRef ref,
@@ -388,8 +394,10 @@ Future<void> showYtmTrackMenu(
   VoidCallback? onRemoveFromPlaylist,
   YtmEpisode? episode,
   bool showGoToEpisode = true,
+  String? notInterestedToken,
 }) async {
   if (!track.isPlayable) return;
+  final historyTitle = YtmHistoryScope.titleOf(context);
   final isEpisode = track.isEpisode;
   final savedForLater =
       isEpisode &&
@@ -538,6 +546,20 @@ Future<void> showYtmTrackMenu(
           icon: Icons.playlist_remove_rounded,
           label: l10n.menuRemoveFromPlaylist,
         ),
+      if (historyTitle != null)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_remove_from_history'),
+          value: _TrackMenuAction.removeFromHistory,
+          icon: Icons.delete_outline_rounded,
+          label: l10n.menuRemoveFromShelf(historyTitle),
+        ),
+      if (notInterestedToken != null)
+        YtmMenuSheetAction(
+          key: const Key('track_menu_not_interested'),
+          value: _TrackMenuAction.notInterested,
+          icon: Icons.not_interested_rounded,
+          label: l10n.menuNotInterested,
+        ),
     ],
   );
   if (action == null || !context.mounted) return;
@@ -595,6 +617,26 @@ Future<void> showYtmTrackMenu(
       unawaited(showAddToPlaylistSheet(context, ref, track));
     case _TrackMenuAction.removeFromPlaylist:
       onRemoveFromPlaylist?.call();
+    case _TrackMenuAction.removeFromHistory:
+      unawaited(
+        removeYtmTrackFromHistory(
+          container,
+          presenter,
+          l10n,
+          track,
+          title: historyTitle!,
+        ),
+      );
+    case _TrackMenuAction.notInterested:
+      unawaited(
+        markYtmItemNotInterested(
+          container,
+          presenter,
+          l10n,
+          track,
+          token: notInterestedToken!,
+        ),
+      );
     case _TrackMenuAction.share:
       unawaited(
         container.read(ytmShareProvider)(

@@ -14,6 +14,7 @@ import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
 import 'ytm_episode_row.dart';
+import 'ytm_menu_origin.dart';
 import 'ytm_track_tile.dart';
 
 /// 棚レイアウトの表示スタイル。
@@ -275,6 +276,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
               }
               if (item.isPlayable) {
                 final rect = _measureArtworkRect();
+                YtmPlaySourceScope.notePlayed(context, ref);
                 unawaited(
                   ref
                       .read(playerControllerProvider.notifier)

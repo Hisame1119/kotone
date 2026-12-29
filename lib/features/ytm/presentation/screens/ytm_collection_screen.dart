@@ -12,10 +12,12 @@ import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/domain/download_models.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
+import '../../../player/presentation/providers/history_removed_ids_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../domain/ytm_models.dart';
+import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/ytm_artwork.dart';
 import '../../../../core/diagnostics/device_log.dart';
@@ -24,6 +26,7 @@ import '../../data/ytm_playlist_api.dart';
 import '../widgets/downloaded_mark.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_browse_sheet.dart';
+import '../widgets/ytm_menu_origin.dart';
 import '../widgets/ytm_playlist_actions.dart';
 import '../widgets/ytm_shelf_section.dart';
 import '../widgets/ytm_track_tile.dart';
@@ -431,6 +434,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     if (playable.isEmpty) return;
     final rect = _measureHeaderArtworkRect();
     final queue = shuffle ? ([...playable]..shuffle()) : playable;
+    ref
+        .read(quickAccessHiddenProvider.notifier)
+        .onCollectionPlayed(widget.args.browseId);
     unawaited(ref.read(playerControllerProvider.notifier).playQueue(queue));
     ref
         .read(playerOverlayControllerProvider)
@@ -439,6 +445,20 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final page = YtmPlaySourceScope(
+      browseId: widget.args.browseId,
+      child: _buildPage(context),
+    );
+    if (!_isRecentlyPlayedGroup) return page;
+    return YtmHistoryScope(title: context.l10n.homeRecentlyPlayed, child: page);
+  }
+
+  /// The recently played downloads, which are a part of the play history.
+  bool get _isRecentlyPlayedGroup =>
+      widget.args.downloadedGroupKind ==
+      DownloadedCollectionGroupKind.recentlyPlayed;
+
+  Widget _buildPage(BuildContext context) {
     final miniPlayerCount = ref.watch(miniPlayerCountProvider);
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
@@ -453,10 +473,15 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final dlState = isDownloadedView
         ? ref.watch(downloadControllerProvider)
         : null;
+    final removedIds = _isRecentlyPlayedGroup
+        ? ref.watch(historyRemovedIdsProvider)
+        : const <String>{};
     final baseTracks = dlState != null && _isSavedOnlyView
         ? [
             for (final t in _tracks)
-              if (dlState.isDownloaded(t.videoId)) t,
+              if (dlState.isDownloaded(t.videoId) &&
+                  !removedIds.contains(t.videoId))
+                t,
           ]
         : _tracks;
     final listedTracks = filterExplicitTracks(
@@ -474,9 +499,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
               if (dlState.isDownloaded(t.videoId)) t,
           ];
     // ダウンロードページの最近再生リストは、1 曲選んだら単曲再生にする
-    final isRecentlyPlayedGroup =
-        widget.args.downloadedGroupKind ==
-        DownloadedCollectionGroupKind.recentlyPlayed;
+    final isRecentlyPlayedGroup = _isRecentlyPlayedGroup;
     final dlSummary = ref.watch(
       downloadControllerProvider.select(
         (s) => (

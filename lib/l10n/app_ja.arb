@@ -3552,5 +3552,48 @@
   "stationChatJumpToLatest": "最新のメッセージへ",
   "@stationChatJumpToLatest": {
     "description": "Station live chat: tooltip and screen reader label (verb phrase) of the round button that scrolls back to the newest messages"
+  },
+  "menuRemoveFromShelf": "{title}から削除",
+  "menuRemovedFromShelf": "{title}から削除しました",
+  "menuRemoveFromShelfFailed": "{title}から削除できませんでした",
+  "menuNotInterested": "興味なし",
+  "menuNotInterestedDone": "クイックアクセスに表示しないようにしました",
+  "menuNotInterestedFailed": "「興味なし」にできませんでした",
+  "stationHistoryTitle": "ステーション履歴",
+  "@menuRemoveFromShelf": {
+    "description": "曲メニュー項目（動詞句）。{title}は棚・ページの名前（履歴、最近再生した曲、ステーション履歴）",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "@menuRemovedFromShelf": {
+    "description": "削除の完了の通知。{title}は棚・ページの名前",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "@menuRemoveFromShelfFailed": {
+    "description": "削除の失敗の通知。{title}は棚・ページの名前",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "@menuNotInterested": {
+    "description": "クイックアクセスの項目のメニュー。YouTube Music の「興味なし」と同じ操作"
+  },
+  "@menuNotInterestedDone": {
+    "description": "「興味なし」の完了の通知"
+  },
+  "@menuNotInterestedFailed": {
+    "description": "「興味なし」の失敗の通知"
+  },
+  "@stationHistoryTitle": {
+    "description": "再生したステーションの履歴の名前（名詞）"
   }
 }

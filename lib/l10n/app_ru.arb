@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Для этой трансляции нет описания",
   "stationOpenLiveChat": "Открыть чат",
   "stationViewerCount": "{count, plural, one{{count} зритель} few{{count} зрителя} many{{count} зрителей} other{{count} зрителя}}",
-  "stationChatJumpToLatest": "К последним сообщениям"
+  "stationChatJumpToLatest": "К последним сообщениям",
+  "menuRemoveFromShelf": "Удалить из «{title}»",
+  "menuRemovedFromShelf": "Удалено из «{title}»",
+  "menuRemoveFromShelfFailed": "Не удалось удалить из «{title}»",
+  "menuNotInterested": "Не интересует",
+  "menuNotInterestedDone": "Больше не будет показываться в быстром доступе",
+  "menuNotInterestedFailed": "Не удалось отметить как «Не интересует»",
+  "stationHistoryTitle": "История станций"
 }

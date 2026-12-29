@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Für diesen Stream ist keine Beschreibung verfügbar",
   "stationOpenLiveChat": "Livechat öffnen",
   "stationViewerCount": "{count, plural, one{{count} Zuschauer} other{{count} Zuschauer}}",
-  "stationChatJumpToLatest": "Zu den neuesten Nachrichten"
+  "stationChatJumpToLatest": "Zu den neuesten Nachrichten",
+  "menuRemoveFromShelf": "Aus „{title}“ entfernen",
+  "menuRemovedFromShelf": "Aus „{title}“ entfernt",
+  "menuRemoveFromShelfFailed": "Konnte nicht aus „{title}“ entfernt werden",
+  "menuNotInterested": "Kein Interesse",
+  "menuNotInterestedDone": "Wird nicht mehr im Schnellzugriff angezeigt",
+  "menuNotInterestedFailed": "„Kein Interesse“ konnte nicht gespeichert werden",
+  "stationHistoryTitle": "Stationsverlauf"
 }

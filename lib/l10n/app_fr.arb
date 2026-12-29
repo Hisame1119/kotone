@@ -900,5 +900,12 @@
   "stationDescriptionEmpty": "Aucune description n'est disponible pour ce flux",
   "stationOpenLiveChat": "Ouvrir le chat en direct",
   "stationViewerCount": "{count, plural, one{{count} spectateur} many{{count} spectateurs} other{{count} spectateurs}}",
-  "stationChatJumpToLatest": "Aller aux derniers messages"
+  "stationChatJumpToLatest": "Aller aux derniers messages",
+  "menuRemoveFromShelf": "Retirer de « {title} »",
+  "menuRemovedFromShelf": "Retiré de « {title} »",
+  "menuRemoveFromShelfFailed": "Impossible de retirer de « {title} »",
+  "menuNotInterested": "Pas intéressé",
+  "menuNotInterestedDone": "Ne s’affichera plus dans l’accès rapide",
+  "menuNotInterestedFailed": "Impossible de marquer comme « Pas intéressé »",
+  "stationHistoryTitle": "Historique des stations"
 }

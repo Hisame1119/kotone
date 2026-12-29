@@ -18,6 +18,7 @@ import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/controllers/player_controller.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
+import 'package:ytm_lyrics_ios/features/ytm/data/ytm_feedback_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_parser.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
@@ -1102,6 +1103,8 @@ Future<_TestPlayerController> _pumpHome(
   required List<YtmShelf> shelves,
   List<YtmTrack> recent = const [],
   List<YtmTrack> moodTracks = const [],
+  bool signedIn = true,
+  _FakeHomeSpeedDialClient? client,
 }) async {
   tester.view.physicalSize = const Size(390, 2400);
   tester.view.devicePixelRatio = 1.0;
@@ -1112,10 +1115,16 @@ Future<_TestPlayerController> _pumpHome(
     ProviderScope(
       overrides: [
         ytmInnerTubeClientProvider.overrideWithValue(
-          _FakeHomeSpeedDialClient(shelves: shelves, moodTracks: moodTracks),
+          client ??
+              _FakeHomeSpeedDialClient(
+                shelves: shelves,
+                moodTracks: moodTracks,
+              ),
         ),
         authControllerProvider.overrideWith(
-          () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          () => _TestAuthController(
+            YtmAuthState(credentials: signedIn ? _validCreds : null),
+          ),
         ),
         playerControllerProvider.overrideWith(() => player),
         downloadControllerProvider.overrideWith(_TestDownloadController.new),
@@ -1163,6 +1172,103 @@ Future<_TestPlayerController> _pumpShelf(
 }
 
 void _singleTrackQueueTests() {
+  group('removal and "Not interested" on the home screen (#301)', () {
+    const removeKey = Key('track_menu_remove_from_history');
+    const notInterestedKey = Key('track_menu_not_interested');
+    final shelves = [
+      YtmShelf(
+        title: 'もう一度聴く',
+        items: [
+          _homeTrack('q1').copyWith(notInterestedToken: 'NI_Q1'),
+          _homeTrack('q2'),
+          const YtmTrack(
+            videoId: '',
+            title: 'Quick Album',
+            artist: 'A',
+            browseId: 'MPREb_q',
+            itemType: YtmItemType.album,
+            notInterestedToken: 'NI_ALBUM',
+          ),
+        ],
+      ),
+      YtmShelf(
+        title: 'あなたへのおすすめ',
+        items: [_homeTrack('o1').copyWith(notInterestedToken: 'NI_O1')],
+      ),
+    ];
+    final quick = find.byKey(const Key('home_speed_dial_section'));
+    Finder inQuick(String text) =>
+        find.descendant(of: quick, matching: find.text(text));
+
+    Future<void> openMenu(WidgetTester tester, Finder item) async {
+      await tester.longPress(item);
+      await tester.pumpAndSettle();
+      expect(
+        find.byWidgetPredicate(
+          (w) => w.key.toString().contains(RegExp('(track|collection)_menu_')),
+        ),
+        findsWidgets,
+      );
+    }
+
+    testWidgets('quick access offers it only with a token, never removal', (
+      tester,
+    ) async {
+      await _pumpHome(tester, shelves: shelves);
+      await openMenu(tester, inQuick('Track q1'));
+      expect(find.text('興味なし'), findsOneWidget);
+      expect(find.byKey(removeKey), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await openMenu(tester, inQuick('Track q2'));
+      expect(find.byKey(notInterestedKey), findsNothing);
+    });
+
+    testWidgets('marking a collection hides it', (tester) async {
+      final client = _FakeHomeSpeedDialClient(shelves: shelves);
+      await _pumpHome(tester, shelves: shelves, client: client);
+      await openMenu(tester, inQuick('Quick Album'));
+      await tester.tap(find.byKey(const Key('collection_menu_notInterested')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(inQuick('Quick Album'), findsNothing);
+      expect(inQuick('Track q1'), findsOneWidget);
+      expect(find.text('クイックアクセスに表示しないようにしました'), findsOneWidget);
+      expect(client.feedbackBatches, [
+        ['NI_ALBUM'],
+      ]);
+    });
+
+    testWidgets('a refusal keeps the item and says so', (tester) async {
+      final client = _FakeHomeSpeedDialClient(shelves: shelves)
+        ..feedbackResult = false;
+      await _pumpHome(tester, shelves: shelves, client: client);
+      await openMenu(tester, inQuick('Track q1'));
+      await tester.tap(find.byKey(notInterestedKey));
+      await tester.pumpAndSettle();
+      expect(inQuick('Track q1'), findsOneWidget);
+      expect(find.text('「興味なし」にできませんでした'), findsOneWidget);
+    });
+
+    testWidgets('signed out and other shelves offer neither', (tester) async {
+      await _pumpHome(tester, shelves: shelves, signedIn: false);
+      await openMenu(tester, inQuick('Track q1'));
+      expect(find.byKey(notInterestedKey), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      await openMenu(tester, _inShelf('あなたへのおすすめ', 'Track o1'));
+      expect(find.byKey(notInterestedKey), findsNothing);
+      expect(find.byKey(removeKey), findsNothing);
+    });
+
+    testWidgets('recently played offers removal with its name', (tester) async {
+      await _pumpHome(tester, shelves: shelves, recent: [_homeTrack('r1')]);
+      await openMenu(tester, _inShelf('最近再生した曲', 'Track r1'));
+      expect(find.text('最近再生した曲から削除'), findsOneWidget);
+      expect(find.byKey(notInterestedKey), findsNothing);
+    });
+  });
+
   group('ホームと最近再生の単曲再生（段階D）', () {
     final quick = [
       for (final id in ['q1', 'q2', 'q3']) _homeTrack(id),
@@ -1396,10 +1502,21 @@ void _singleTrackQueueTests() {
   });
 }
 
-class _FakeHomeSpeedDialClient extends _FakeLibraryClient {
+class _FakeHomeSpeedDialClient extends _FakeLibraryClient
+    implements YtmFeedbackApi {
   _FakeHomeSpeedDialClient({required this.shelves, this.moodTracks = const []});
   final List<YtmShelf> shelves;
   final List<YtmTrack> moodTracks;
+  final List<List<String>> feedbackBatches = [];
+
+  @override
+  Future<List<bool>> sendFeedbackTokens(
+    List<String> feedbackTokens, {
+    CancelToken? cancelToken,
+  }) async {
+    feedbackBatches.add(feedbackTokens);
+    return [for (final _ in feedbackTokens) feedbackResult];
+  }
 
   @override
   Future<List<YtmShelf>> fetchHome({CancelToken? cancelToken}) async => shelves;
