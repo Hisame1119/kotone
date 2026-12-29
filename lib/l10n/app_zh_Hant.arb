@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "沒有可播放的歌曲",
   "menuPlayNextCount": "{count, plural, other{接下來將播放 {count}首歌曲}}",
   "menuAddedToQueueCount": "{count, plural, other{已將 {count}首歌曲加入佇列}}",
+  "menuNotAddedHiddenExplicit": "因“{setting}”已開啟，未加入",
   "menuNoSavableTracks": "沒有可儲存的歌曲",
   "menuAllSaved": "所有歌曲都已儲存",
   "menuDownloadDeletedTitle": "已刪除“{title}”的下載內容",

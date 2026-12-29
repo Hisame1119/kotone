@@ -116,6 +116,7 @@
 
 - 再生の入口は `PlayerController.playTrack(track, queue:)` に集約する。曲行は `YtmTrackTile` の `queueContext`、棚は `YtmShelfSection` で渡すキューを決める。
   - キュー内の 1 曲移動・1 曲削除は `PlayerController.moveQueueItem(from, to)`（`to` は取り除いた後の位置）と `PlayerController.removeFromQueue(index, videoId:)` に集約する。どちらも `queue` と `currentIndex`（添字で追従）だけを 1 回更新し、再生エンジン・再生位置・再生世代・`_unshuffledQueue` には触れない。再生中の曲は削除対象外とし、`videoId` 不一致は無視する（#321）。
+  - キューへの追加（`enqueueNext`・`addToQueue`・`enqueueNextAll`・`addAllToQueue`）は `QueueAddResult`（追加曲数・露骨な曲の非表示設定による全曲除外か・空キューから再生を開始したか）を返し、曲メニュー・プレイヤーのメニュー・まとまりのメニューすべてで `showQueueAddFeedback`／`queueAddFeedbackMessage`（`queue_add_feedback.dart`）から通知する（#322）。
   - `queue` に選んだ 1 曲だけを渡す（明示キュー）: キューはその 1 曲のまま保たれ、続きは自動再生（`_syncAutoplay` が末尾の曲を種に `RDAMVM<videoId>` を取得して `autoplayTracks` へ）になる。検索・ホームの全リスト・最近再生はこの形。
   - `queue` にリストを渡す: そのリストがキューになる（プレイリスト・アルバム・アーティスト詳細、ダウンロードミックス、ダウンロードした曲、保存コレクション、明示的な全曲再生・シャッフル・サイコロ）。
   - `queue` を渡さない（null）: watch-next の結果でキューが作り直される（`preserveExplicitQueue: false`）。1 曲だけ再生したい入口で null を使わない。
@@ -245,6 +246,7 @@
 | エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |
 | 再生中の…メニュー | `showPlayerMoreSheet`（`player_more_sheet.dart`） |
+| キュー追加の通知 | `showQueueAddFeedback`／`queueAddFeedbackMessage`（`queue_add_feedback.dart`、`QueueAddResult` を受けて曲数・除外理由を統一通知） |
 | スリープタイマー | 選択シートは `showSleepTimerSheet`、残りの文言は `sleepTimerValueLabel`（`sleep_timer_sheet.dart`）。設定中の表示は `SleepTimerIndicator.button`（上部のバー）／`.badge`（ミニプレイヤー）。未設定なら幅を取らない |
 | まとまりのメニュー | `showLibraryCollectionMenu`／`showYtmItemMenu`（`library_collection_menu.dart`） |
 | 履歴からの削除・「興味なし」 | `YtmHistoryScope`（`ytm_menu_origin.dart`）、`removeYtmTrackFromHistory`／`markYtmItemNotInterested`（`ytm_item_removal.dart`） |

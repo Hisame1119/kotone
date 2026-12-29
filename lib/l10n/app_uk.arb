@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Немає пісень, доступних для відтворення",
   "menuPlayNextCount": "{count, plural, one{{count} пісня відтвориться наступною} few{{count} пісні відтворяться наступними} many{{count} пісень відтворяться наступними} other{{count} пісні відтворяться наступними}}",
   "menuAddedToQueueCount": "{count, plural, one{Додано {count} пісню до черги} few{Додано {count} пісні до черги} many{Додано {count} пісень до черги} other{Додано {count} пісні до черги}}",
+  "menuNotAddedHiddenExplicit": "Не додано: «{setting}» увімкнено",
   "menuNoSavableTracks": "Немає пісень, які можна зберегти",
   "menuAllSaved": "Усі пісні вже збережено",
   "menuDownloadDeletedTitle": "Завантаження «{title}» видалено",

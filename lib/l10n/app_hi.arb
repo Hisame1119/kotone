@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "कोई चलाने योग्य गाना नहीं है",
   "menuPlayNextCount": "{count, plural, one{{count} गाना आगे चलेगा} other{{count} गाने आगे चलेंगे}}",
   "menuAddedToQueueCount": "{count, plural, one{कतार में {count} गाना जोड़ा गया} other{कतार में {count} गाने जोड़े गए}}",
+  "menuNotAddedHiddenExplicit": "\"{setting}\" चालू है, जोड़ा नहीं गया",
   "menuNoSavableTracks": "कोई गाना सेव नहीं किया जा सकता",
   "menuAllSaved": "सभी गाने पहले से सेव हैं",
   "menuDownloadDeletedTitle": "\"{title}\" का डाउनलोड हटाया गया",

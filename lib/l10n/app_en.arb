@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "No playable songs",
   "menuPlayNextCount": "{count, plural, one{{count} song will play next} other{{count} songs will play next}}",
   "menuAddedToQueueCount": "{count, plural, one{Added {count} song to the queue} other{Added {count} songs to the queue}}",
+  "menuNotAddedHiddenExplicit": "Not added because “{setting}” is on",
   "menuNoSavableTracks": "No songs can be saved",
   "menuAllSaved": "All songs are already saved",
   "menuDownloadDeletedTitle": "Deleted the download of \"{title}\"",

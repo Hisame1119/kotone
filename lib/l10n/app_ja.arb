@@ -2095,6 +2095,15 @@
       }
     }
   },
+  "menuNotAddedHiddenExplicit": "「{setting}」がオンのため、追加しませんでした",
+  "@menuNotAddedHiddenExplicit": {
+    "description": "露骨な表現を含む曲の非表示設定によりキューへ追加しなかった時の通知。{setting}は設定項目名",
+    "placeholders": {
+      "setting": {
+        "type": "String"
+      }
+    }
+  },
   "menuNoSavableTracks": "保存できる曲がありません",
   "@menuNoSavableTracks": {
     "description": "メニュー操作の通知"

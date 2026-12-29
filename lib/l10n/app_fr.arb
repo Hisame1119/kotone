@@ -650,6 +650,7 @@
   "menuNoPlayableTracks": "Aucune chanson pouvant être lue",
   "menuPlayNextCount": "{count, plural, one{{count} chanson sera lue ensuite} many{{count} chansons seront lues ensuite} other{{count} chansons seront lues ensuite}}",
   "menuAddedToQueueCount": "{count, plural, one{{count} chanson ajoutée à la file d’attente} many{{count} chansons ajoutées à la file d’attente} other{{count} chansons ajoutées à la file d’attente}}",
+  "menuNotAddedHiddenExplicit": "Non ajouté : « {setting} » est activé",
   "menuNoSavableTracks": "Aucune chanson ne peut être enregistrée",
   "menuAllSaved": "Toutes les chansons sont déjà enregistrées",
   "menuDownloadDeletedTitle": "Suppression du téléchargement : « {title} »",
