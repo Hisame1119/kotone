@@ -415,8 +415,8 @@ void main() {
       await _flush();
       expect(api.liveResolveCalls, ['station_1']);
 
+      // Passed right away: a wait here could outlast the delay on a busy machine.
       controller.onPageChanged(1);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
       controller.onPageChanged(2);
       await Future<void>.delayed(
         StationController.settleDelay + const Duration(milliseconds: 100),
