@@ -81,7 +81,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   YtmLibraryPage? _remotePage;
   String? _selectedServerSortLabel;
   bool _loadingRemotePage = false;
+  Object? _remoteError;
   int _remoteGeneration = 0;
+  int _manualRefreshDepth = 0;
   CancelToken? _remoteCancelToken;
   bool _sortSheetOpen = false;
 
@@ -124,12 +126,28 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     super.dispose();
   }
 
+  List<YtmTrack> _resolveRemoteItems(
+    AsyncValue<List<YtmShelf>> accountLibraryAsync,
+  ) {
+    if (_remotePage != null) return _remotePage!.items;
+    if (_filter != null) return const <YtmTrack>[];
+    return [
+      for (final shelf
+          in accountLibraryAsync.asData?.value ?? const <YtmShelf>[])
+        ...shelf.items,
+    ];
+  }
+
   Future<void> _fetchRemoteLibraryPage({
     String? continuation,
     String? selectedSortLabel,
+    bool notifyOnFailure = false,
   }) async {
     final auth = ref.read(authControllerProvider);
     if (!auth.isSignedIn) {
+      _remoteCancelToken?.cancel('signed_out');
+      _remoteCancelToken = null;
+      _remoteGeneration++;
       if (!auth.isLoading) {
         ref.read(libraryInitialRemoteStatusProvider.notifier).clearLoading();
       }
@@ -137,6 +155,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _remotePage = null;
         _selectedServerSortLabel = null;
         _loadingRemotePage = false;
+        _remoteError = null;
       });
       return;
     }
@@ -147,7 +166,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final token = CancelToken();
     _remoteCancelToken = token;
     final gen = ++_remoteGeneration;
-    setState(() => _loadingRemotePage = true);
+    setState(() {
+      _loadingRemotePage = true;
+      _remoteError = null;
+    });
     ref.read(libraryInitialRemoteStatusProvider.notifier).markLoading();
 
     try {
@@ -188,6 +210,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         );
         _selectedServerSortLabel = resolvedLabel;
         _loadingRemotePage = false;
+        _remoteError = null;
       });
       final currentAuth = ref.read(authControllerProvider);
       if (!currentAuth.isLoading && currentAuth.isSignedIn) {
@@ -199,26 +222,62 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         'library',
         'fetchLibraryPage failed kind=${e.runtimeType}',
       );
-      setState(() => _loadingRemotePage = false);
+      setState(() {
+        _loadingRemotePage = false;
+        _remoteError = e;
+      });
       final currentAuth = ref.read(authControllerProvider);
       if (!currentAuth.isLoading && currentAuth.isSignedIn) {
         ref.read(libraryInitialRemoteStatusProvider.notifier).markSettled();
       }
+      if (notifyOnFailure &&
+          _resolveRemoteItems(ref.read(ytmAccountLibraryProvider)).isNotEmpty) {
+        showAppMessage(
+          context,
+          localizeUserError(context.l10n, e),
+          severity: AppMessageSeverity.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _retryRemoteLoad() async {
+    final auth = ref.read(authControllerProvider);
+    if (!auth.isSignedIn || _filter == _LibraryFilter.downloads) return;
+    if (_filter == null) {
+      _manualRefreshDepth++;
+      try {
+        await Future.wait([
+          ref.read(ytmAccountLibraryProvider.notifier).refresh(),
+          _fetchRemoteLibraryPage(),
+        ]);
+      } finally {
+        _manualRefreshDepth--;
+      }
+    } else {
+      await _fetchRemoteLibraryPage();
     }
   }
 
   void _onFilterTapped(_LibraryFilter tapped) {
     if (isWebRuntime && tapped == _LibraryFilter.downloads) return;
     final next = _filter == tapped ? null : tapped;
+    _remoteCancelToken?.cancel('filter_changed');
+    _remoteCancelToken = null;
+    _remoteGeneration++;
     setState(() {
       _filter = next;
       _remotePage = null;
       _selectedServerSortLabel = null;
+      _loadingRemotePage = false;
+      _remoteError = null;
       _localSort = _LocalLibrarySort.recent;
     });
-    if (next != _LibraryFilter.downloads &&
-        ref.read(authControllerProvider).isSignedIn) {
+    final auth = ref.read(authControllerProvider);
+    if (next != _LibraryFilter.downloads && auth.isSignedIn) {
       unawaited(_fetchRemoteLibraryPage());
+    } else if (!auth.isLoading) {
+      ref.read(libraryInitialRemoteStatusProvider.notifier).markSettled();
     }
   }
 
@@ -289,11 +348,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
       (prev, next) {
         if (prev != null && prev != next) {
+          final scopeOrSignInChanged = prev.$1 != next.$1 || prev.$2 != next.$2;
+          if (scopeOrSignInChanged) {
+            _remoteCancelToken?.cancel('auth_changed');
+            _remoteCancelToken = null;
+            _remoteGeneration++;
+            setState(() {
+              _remotePage = null;
+              _selectedServerSortLabel = null;
+              _loadingRemotePage = false;
+              _remoteError = null;
+            });
+          }
           unawaited(_fetchRemoteLibraryPage());
         }
       },
     );
     ref.listen(ytmAccountLibraryProvider, (prev, next) {
+      if (_manualRefreshDepth > 0) return;
       if (prev != null &&
           prev != next &&
           next is AsyncData &&
@@ -322,14 +394,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     final downloadedTracks = downloadsState.downloadedTracks;
 
-    final fallbackAccountItems = [
-      for (final shelf
-          in accountLibraryAsync.asData?.value ?? const <YtmShelf>[])
-        ...shelf.items,
-    ];
-    final remoteItems = _remotePage != null
-        ? _remotePage!.items
-        : (_filter == null ? fallbackAccountItems : const <YtmTrack>[]);
+    final remoteItems = _resolveRemoteItems(accountLibraryAsync);
+    final accountLibraryLoading =
+        _filter == null &&
+        accountLibraryAsync.isLoading &&
+        !accountLibraryAsync.hasError;
+    final effectiveError =
+        _remoteError ??
+        (_filter == null && _remotePage == null
+            ? accountLibraryAsync.error
+            : null);
     final serverSortOptions = _filter == _LibraryFilter.downloads
         ? const <YtmLibrarySortOption>[]
         : (_remotePage?.sortOptions ?? const <YtmLibrarySortOption>[]);
@@ -354,11 +428,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       final history = ref
           .read(playerControllerProvider.notifier)
           .refreshPlaybackHistory();
-      if (authState.isSignedIn) {
-        await Future.wait([
-          ref.read(ytmAccountLibraryProvider.notifier).refresh(),
-          _fetchRemoteLibraryPage(),
-        ]);
+      if (ref.read(authControllerProvider).isSignedIn) {
+        _manualRefreshDepth++;
+        try {
+          await Future.wait([
+            ref.read(ytmAccountLibraryProvider.notifier).refresh(),
+            _fetchRemoteLibraryPage(notifyOnFailure: true),
+          ]);
+        } finally {
+          _manualRefreshDepth--;
+        }
       }
       await history;
     }
@@ -433,14 +512,23 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     ] else ...[
                       if (!authState.isSignedIn)
                         _buildEmptyNotice(context, l10n.librarySignInNotice)
-                      else if ((_loadingRemotePage ||
-                              (_filter == null &&
-                                  accountLibraryAsync.isLoading)) &&
+                      else if ((_loadingRemotePage || accountLibraryLoading) &&
                           sortedRemoteItems.isEmpty)
                         const Padding(
                           key: ValueKey('library_account_loading'),
                           padding: EdgeInsets.symmetric(vertical: 28),
                           child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (sortedRemoteItems.isEmpty &&
+                          effectiveError != null)
+                        AppErrorState(
+                          key: const ValueKey('library_account_error'),
+                          icon: Icons.cloud_off_rounded,
+                          message: l10n.libraryLoadFailed,
+                          detail: localizeUserError(l10n, effectiveError),
+                          retryTooltip: l10n.commonRetry,
+                          retryButtonKey: const Key('library_retry_btn'),
+                          onRetry: () => unawaited(_retryRemoteLoad()),
                         )
                       else if (sortedRemoteItems.isEmpty)
                         _buildEmptyNotice(
@@ -629,6 +717,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           _fetchRemoteLibraryPage(
             continuation: chosen.continuationToken,
             selectedSortLabel: chosen.label,
+            notifyOnFailure: true,
           ),
         );
       } else {
