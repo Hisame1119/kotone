@@ -3698,5 +3698,9 @@
   "explicitBadgeLabel": "露骨な表現を含む",
   "@explicitBadgeLabel": {
     "description": "露骨な表現を含む曲に付く E マークの読み上げ名（曲の行・カード・グリッド・クイックアクセス）"
+  },
+  "searchLoadMore": "続きを読み込む",
+  "@searchLoadMore": {
+    "description": "検索結果で自動補完上限に達した後に手動で次ページを読み込むボタン（動詞句）"
   }
 }

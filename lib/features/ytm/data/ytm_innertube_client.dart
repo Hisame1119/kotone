@@ -224,6 +224,20 @@ abstract interface class YtmSignedOutSearchApi {
   });
 }
 
+/// Paginated YouTube Music search API.
+abstract interface class YtmSearchPageApi {
+  Future<YtmSearchPage> searchPage(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  });
+
+  Future<YtmSearchPage> fetchSearchContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  });
+}
+
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
     implements
@@ -239,6 +253,7 @@ class YtmInnerTubeClient
         YtmFeedbackApi,
         YtmPodcastApi,
         YtmSignedOutSearchApi,
+        YtmSearchPageApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
@@ -598,9 +613,23 @@ class YtmInnerTubeClient
     YtmSearchFilter filter = YtmSearchFilter.songs,
     CancelToken? cancelToken,
   }) async {
+    final page = await searchPage(
+      query,
+      filter: filter,
+      cancelToken: cancelToken,
+    );
+    return page.items;
+  }
+
+  @override
+  Future<YtmSearchPage> searchPage(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
-      return const [];
+      return const YtmSearchPage();
     }
     final body = <String, dynamic>{
       'query': trimmed,
@@ -611,7 +640,27 @@ class YtmInnerTubeClient
       body: body,
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseSearchResults(json);
+    return YtmInnerTubeParser.parseSearchPage(
+      json,
+      allowShelfContinuation: filter != YtmSearchFilter.all,
+    );
+  }
+
+  @override
+  Future<YtmSearchPage> fetchSearchContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = continuation.trim();
+    if (trimmed.isEmpty) {
+      return const YtmSearchPage();
+    }
+    final json = await _postWebRemix(
+      'search',
+      body: {'continuation': trimmed},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseSearchPage(json);
   }
 
   @override
