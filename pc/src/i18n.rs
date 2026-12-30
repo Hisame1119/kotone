@@ -327,6 +327,13 @@ macro_rules! tr {
     };
 }
 
+/// The message `id` in every language the app offers, for checking that it fits.
+#[cfg(test)]
+pub(crate) fn in_every_language(id: &str, args: &[(&'static str, &str)]) -> Vec<String> {
+    let args: FluentArgs = args.iter().map(|(k, v)| (*k, FluentValue::from(*v))).collect();
+    LANGUAGES.iter().map(|language| lookup(language.locale, id, Some(&args))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

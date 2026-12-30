@@ -655,6 +655,9 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
     let press = if resp.is_pointer_button_down_on() { c.press_scale } else { 1.0 + (c.hover_scale - 1.0) * h };
     if degrees != 0.0 {
         icon_turned(ui, rect.center(), glyph, size * press * grow, color, degrees);
+    } else if active && glyph == icon::HEART {
+        // Liked: filled, over a theme's own icon too, as in the desktop menu.
+        heart(ui, rect.center(), size * press * grow, 1.0, color, color);
     } else {
         icon_at(ui, rect.center(), glyph, size * press * grow, color);
     }
@@ -4176,6 +4179,34 @@ mod menu_width_tests {
         for (_, rows, _) in open_menu(&["Play next", "Add to queue"]) {
             assert_eq!(rows, 190.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod heart_button_tests {
+    use super::*;
+
+    /// The hearts drawn on a heart button: its outline, and its inside once it's liked.
+    fn hearts(liked: bool) -> Vec<Color32> {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            icon_button(ui, icon::HEART, 19.0, "Like", liked);
+        });
+        out.textures_delta.clear();
+        let textures = ctx.tex_manager();
+        let textures = textures.read();
+        out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(m) if textures.meta(m.texture_id).is_some_and(|t| t.name.starts_with("icon-heart")) => Some(m.vertices[0].color),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn a_liked_songs_heart_button_is_filled_in_the_texts_colour() {
+        assert_eq!(hearts(true), [theme::text(); 2]);
+        assert_eq!(hearts(false).len(), 1, "an unrated song's is an outline");
     }
 }
 
