@@ -18,7 +18,10 @@ import 'package:ytm_lyrics_ios/features/cast/presentation/cast_sheet.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/data/providers/lyrics_repository.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_provider.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
@@ -46,10 +49,12 @@ class _TestVideoScreenApi
   _TestVideoScreenApi({
     this.songOnlyIds = const {},
     this.videoOnlyIds = const {},
+    this.pairedVideoOffsetMs = 0,
   });
 
   final Set<String> songOnlyIds;
   final Set<String> videoOnlyIds;
+  final int pairedVideoOffsetMs;
   Duration audioResolveDelay = Duration.zero;
 
   @override
@@ -72,7 +77,7 @@ class _TestVideoScreenApi
         itemType: YtmItemType.video,
         musicVideoType: YtmMusicVideoType.omv,
       ),
-      videoOffsetMs: 0,
+      videoOffsetMs: pairedVideoOffsetMs,
       fromOfficialCounterpart: true,
     );
   }
@@ -398,6 +403,8 @@ Future<_Harness> _pumpPlayer(
   int initialIndex = 0,
   Set<String> songOnlyIds = const {},
   Set<String> videoOnlyIds = const {},
+  int pairedVideoOffsetMs = 0,
+  List<LyricsProvider> lyricsProviders = const [],
   Locale locale = const Locale('en'),
   double textScale = 1.0,
   EdgeInsets viewPadding = EdgeInsets.zero,
@@ -418,6 +425,7 @@ Future<_Harness> _pumpPlayer(
   final api = _TestVideoScreenApi(
     songOnlyIds: songOnlyIds,
     videoOnlyIds: videoOnlyIds,
+    pairedVideoOffsetMs: pairedVideoOffsetMs,
   );
   final container = ProviderContainer(
     overrides: [
@@ -427,7 +435,7 @@ Future<_Harness> _pumpPlayer(
       offlineMediaStoreProvider.overrideWithValue(InMemoryOfflineMediaStore()),
       authControllerProvider.overrideWith(_SignedInAuth.new),
       lyricsRepositoryProvider.overrideWithValue(
-        LyricsRepository(providers: const []),
+        LyricsRepository(providers: lyricsProviders),
       ),
       if (lowPower) effectiveLowPowerProvider.overrideWithValue(true),
       if (castOffered) castOfferedProvider.overrideWithValue(true),
@@ -1435,5 +1443,190 @@ void main() {
       await _pumpFrames(tester, count: 12);
       expect(tester.takeException(), isNull);
     },
+  );
+
+  testWidgets(
+    'FullScreenPlayerScreen wires song/video per-track offsets to LyricsView and lyrics settings sheet (#392)',
+    (tester) async {
+      const track = YtmTrack(
+        videoId: 'paired_timing_1',
+        title: 'Timing Song',
+        artist: 'Artist T',
+        durationSeconds: 180,
+        itemType: YtmItemType.song,
+        musicVideoType: YtmMusicVideoType.atv,
+      );
+      SharedPreferences.setMockInitialValues({
+        'lyrics_offset_ms::${track.videoId}': 300,
+        LyricsSettingsNotifier.globalOffsetMsKey: 200,
+      });
+
+      final h = await _pumpPlayer(
+        tester,
+        size: const Size(390, 844),
+        queue: const [track],
+        pairedVideoOffsetMs: 10000,
+        lyricsProviders: const [_StaticLyricsProvider()],
+      );
+
+      Future<int> readLyricsViewOffset() async {
+        await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+        await _pumpFrames(tester, count: 16);
+        final offset = tester
+            .widget<LyricsView>(find.byType(LyricsView))
+            .offsetMs;
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_lyrics_btn')),
+          const Offset(0, 420),
+          1200,
+        );
+        await _pumpFrames(tester, count: 20);
+        return offset;
+      }
+
+      // Song mode: global (+200) + song (+300) = +500.
+      expect(await readLyricsViewOffset(), 500);
+
+      Future<void> openLyricsSettingsSheet() async {
+        await tester.tap(find.byKey(const Key('player_more_btn')));
+        await _pumpFrames(tester, count: 12);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('player_more_lyrics_settings')),
+          120,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('player_more_sheet')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await _pumpFrames(tester, count: 6);
+        await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+        await _pumpFrames(tester, count: 12);
+      }
+
+      Future<void> closeLyricsSettingsSheet() async {
+        await tester.tap(find.byKey(const Key('lyrics_settings_close_btn')));
+        await _pumpFrames(tester, count: 12);
+      }
+
+      // Open lyrics settings sheet in song mode.
+      await openLyricsSettingsSheet();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_mode'))).data,
+        'Adjusting: Song',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_value'))).data,
+        '+300 ms',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('lyrics_offset_total_summary')))
+            .data,
+        'Global +200 ms + this track +300 ms = total +500 ms',
+      );
+      await closeLyricsSettingsSheet();
+
+      // Switch to video mode: inherits song (+300) + global (+200) + auto pairing (-10000) = -9500.
+      unawaited(
+        h.container
+            .read(playerControllerProvider.notifier)
+            .setMediaMode(PlayerMediaMode.video),
+      );
+      await _pumpFrames(tester, count: 40);
+      expect(
+        h.container.read(playerControllerProvider).usesVideoLyricsTiming,
+        isTrue,
+      );
+      expect(await readLyricsViewOffset(), -9500);
+
+      // Open lyrics settings sheet in video mode and adjust by +10 ms.
+      await openLyricsSettingsSheet();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_mode'))).data,
+        'Adjusting: Video',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_value'))).data,
+        '+300 ms',
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('lyrics_offset_total_summary')))
+            .data,
+        'Global +200 ms + this video +300 ms = total +500 ms',
+      );
+
+      await tester.tap(find.byKey(const Key('lyrics_offset_plus10')));
+      await _pumpFrames(tester, count: 8);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_value'))).data,
+        '+310 ms',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt('lyrics_offset_ms::${track.videoId}'), 300);
+      expect(prefs.getInt('lyrics_video_offset_ms::${track.videoId}'), 310);
+
+      // LyricsView immediately receives the updated video offset (+200 + 310 - 10000 = -9490).
+      await closeLyricsSettingsSheet();
+      expect(await readLyricsViewOffset(), -9490);
+
+      // Reset video offset to 0 explicitly; song offset stays +300.
+      await openLyricsSettingsSheet();
+      await tester.tap(find.byKey(const Key('lyrics_offset_reset')));
+      await _pumpFrames(tester, count: 8);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('lyrics_offset_value'))).data,
+        '0 ms',
+      );
+      expect(prefs.getInt('lyrics_offset_ms::${track.videoId}'), 300);
+      expect(prefs.getInt('lyrics_video_offset_ms::${track.videoId}'), 0);
+      await closeLyricsSettingsSheet();
+      expect(await readLyricsViewOffset(), -9800);
+
+      // Switch back to song mode: song offset (+300) + global (+200) = +500.
+      unawaited(
+        h.container
+            .read(playerControllerProvider.notifier)
+            .setMediaMode(PlayerMediaMode.song),
+      );
+      await _pumpFrames(tester, count: 40);
+      expect(
+        h.container.read(playerControllerProvider).usesVideoLyricsTiming,
+        isFalse,
+      );
+      expect(await readLyricsViewOffset(), 500);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _StaticLyricsProvider implements LyricsProvider {
+  const _StaticLyricsProvider();
+
+  @override
+  LyricsProviderType get type => LyricsProviderType.lrclib;
+
+  @override
+  String get displayName => 'LRCLIB';
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async => LyricsDocument(
+    videoId: query.videoId,
+    title: query.title,
+    artist: query.artist,
+    syncLevel: LyricsSyncLevel.line,
+    lines: const [
+      LyricsLine(
+        index: 0,
+        startMs: 1000,
+        endMs: 4000,
+        text: 'Sample synced lyric line',
+        spans: [],
+      ),
+    ],
+    source: LyricsProviderType.lrclib,
   );
 }
