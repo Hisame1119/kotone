@@ -925,5 +925,6 @@
   "settingsSmartDownloadsWifiOnlySubtitle": "Hanya berlaku untuk unduhan pintar. Unduhan manual tidak dibatasi.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi Wi-Fi}}",
   "downloadsQueueSmartWaitingOffline": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi internet}}",
-  "explicitBadgeLabel": "Eksplisit"
+  "explicitBadgeLabel": "Eksplisit",
+  "searchLoadMore": "Muat lebih banyak"
 }
