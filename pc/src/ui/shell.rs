@@ -2206,17 +2206,30 @@ pub(super) fn set_bar_transition(ctx: &egui::Context, slide_y: f32, hero_hide_th
     });
 }
 
-/// The floating bar, over the page. `slot`: its panel.
-pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
+/// Where the floating bar's margins put it in a window, before its width is capped.
+pub fn floating_bar_slot(look: &crate::preset::Preset, screen: Rect) -> Rect {
+    let [mx, my] = look.chrome.bar_margin;
+    Rect::from_min_max(
+        pos2(screen.left() + mx, screen.bottom() - my - look.chrome.bar_height),
+        pos2(screen.right() - mx, screen.bottom() - my),
+    )
+}
+
+/// The floating bar's own rect in `slot`, as [`floating_bar`] draws it.
+pub fn floating_bar_rect(app: &App, ctx: &egui::Context, slot: Rect) -> Rect {
     let look = app.look();
-    let r = if look.app.sidebar_under_bar {
-        let screen = ui.ctx().content_rect();
-        let rail = is_rail(app);
-        let sw = sidebar_w(app, ui.ctx());
-        responsive_floating_rect(look, slot, screen, sw, rail)
+    if look.app.sidebar_under_bar {
+        responsive_floating_rect(look, slot, ctx.content_rect(), sidebar_w(app, ctx), is_rail(app))
     } else {
         floating_rect(look, slot)
-    };
+    }
+}
+
+/// The floating bar, over the page. `slot`: its panel. `pinned`: kept up over Now playing,
+/// with how much of its song part (artwork, title, heart, menu) still shows.
+pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64, pinned: Option<f32>) {
+    let look = app.look();
+    let r = floating_bar_rect(app, ui.ctx(), slot);
     let radius = look.chrome.bar_radius.min(r.height() / 2.0);
     // Takes hover from the page under it while letting clicks reach `player_bar`'s `bar-np`.
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::hover());
@@ -2242,7 +2255,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     }
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
     bar.set_clip_rect(r);
-    player_bar(app, &mut bar, now);
+    player_bar_mode(app, &mut bar, now, pinned.map_or(BarMode::Full, BarMode::Pinned));
 }
 
 /// Mobile-mode titlebar (unified 56pt height matching Desktop):
@@ -2686,10 +2699,14 @@ pub const NP_MINI_BAR_CLEARANCE: f32 = 76.0;
 /// Presentation mode for [`player_bar_mode`]: `Full` renders the normal bottom player bar
 /// (with thumbnail, title/artist, ratings, and song menu); `NpOverlay` reuses the exact same
 /// bar chrome and controls while omitting the thumbnail and title/artist for Now Playing.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// `Pinned` is the normal bar kept up over Now Playing: laid out like `Full`, so nothing in
+/// it moves, with its song part shown at the given opacity (display only, as it's on its way
+/// out or back), and otherwise behaving like `NpOverlay`.
+#[derive(Clone, Copy, PartialEq)]
 enum BarMode {
     Full,
     NpOverlay,
+    Pinned(f32),
 }
 
 /// Controls-only floating mini player (same `player_bar` chrome & controls, without thumbnail
@@ -2703,12 +2720,9 @@ pub fn np_mini_bar(app: &mut App, ctx: &egui::Context, screen: Rect, now: f64, o
         return (0.0, Rect::NOTHING);
     }
     let look = app.look();
-    let [mx, my] = look.chrome.bar_margin;
+    let my = look.chrome.bar_margin[1];
     let bar_h = look.chrome.bar_height;
-    let slot = Rect::from_min_max(
-        pos2(screen.left() + mx, screen.bottom() - my - bar_h),
-        pos2(screen.right() - mx, screen.bottom() - my),
-    );
+    let slot = floating_bar_slot(look, screen);
     let sw = sidebar_w(app, ctx);
     let rail = is_rail(app);
     let bar_w = responsive_floating_rect(look, slot, screen, sw, rail).width().clamp(280.0, 760.0);
@@ -2978,16 +2992,21 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
-    let show_song_meta = mode == BarMode::Full;
+    // Room for the song, how much of it shows, and whether the bar belongs to Now playing.
+    let (song_room, song_a, in_np) = match mode {
+        BarMode::Full => (true, 1.0, false),
+        BarMode::NpOverlay => (false, 0.0, true),
+        BarMode::Pinned(song) => (true, song.clamp(0.0, 1.0), true),
+    };
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     let bar_space = ui.interact(full, ui.scope_id().with("bar-np"), Sense::click());
-    if show_song_meta && bar_space.clicked() {
+    if !in_np && bar_space.clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
     // A finger swiping up the bar opens it too, and down closes it (unless disabled by theme or in NP overlay).
-    if show_song_meta && !app.look().chrome.bar_disable_swipe {
+    if !in_np && !app.look().chrome.bar_disable_swipe {
         super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
     }
     // A floating bar is rounded: keep the progress line clear of its corners.
@@ -3092,7 +3111,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
         // Kept above what can be over the page there, or it would take the press: now playing
         // (the bar has a layer of its own over it then, kept above the sheet), or the narrow
         // window's floating queue, whose bottom edge is empty padding above the bar.
-        if show_song_meta {
+        if song_room {
             if ui.layer_id().order == egui::Order::Middle {
                 ui.ctx().set_sublayer(super::nowplaying::layer(), area.response.layer_id);
             } else if app.queue_float.is_some() {
@@ -3311,9 +3330,9 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
         let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
         // Leave room for the right-hand controls (and elapsed/total time on desktop) even when volume has folded into its icon.
         let middle_room = row.right() - right_buttons(fold) - 40.0 - time_reserve - song_tail - song_x;
-        let song_end = if show_song_meta && track.is_some() {
+        let song_end = if song_room && track.is_some() {
             song_x + song_text.min(title_w(middle_room)) + song_tail
-        } else if !show_song_meta {
+        } else if !song_room {
             left_transport_x(fold) + transport_half(false, fold, spread) + 12.0
         } else {
             song_x
@@ -3321,7 +3340,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
         (art_x, song_x, middle_room, song_end)
     };
     // With the song on the left, where its title starts.
-    let left_x = (show_song_meta && track.is_some()).then(|| place(plain_text, 0).1);
+    let left_x = (song_room && track.is_some()).then(|| place(plain_text, 0).1);
     let transport_at = |fold: usize| left_transport(row.x_range(), left_x, right_buttons(fold), time_w, fold, disliked, spread);
     // Room between the repeat button's edge (plus a gap) and the speed/output/lyrics/queue/expand/
     // mini player buttons. The volume with its slider takes 140 px plus the time; the icon alone, 36.
@@ -3375,16 +3394,31 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
     let inline_vol_left_edge = vol_icon_left - 6.0 - (INLINE_VOL_W + 8.0) * inline_vol_guard_a;
 
     // Left: now playing (omitted in `BarMode::NpOverlay` so the Now Playing bottom bar shares
-    // identical chrome & controls without repeating thumbnail/title).
-    if show_song_meta && let Some(t) = &track {
-        let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
-        let thumb_r = chrome.thumb_radius.unwrap_or(theme::thumb_radius() + 1.0);
-        // Save the resting thumbnail rect (undoing any bar slide-down) for hero transitions.
+    // identical chrome & controls without repeating thumbnail/title; faded out in `Pinned`).
+    let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
+    let thumb_r = chrome.thumb_radius.unwrap_or(theme::thumb_radius() + 1.0);
+    if song_room && track.is_some() {
+        // Save the resting thumbnail rect (undoing any bar slide-down) for hero transitions,
+        // also while the song is faded out: the cover flies back to where it is by then.
         let slide_y = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("bar-slide-y"))).unwrap_or(0.0);
-        let hero_hide_thumb = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("bar-hero-hide-thumb"))).unwrap_or(false);
         ui.ctx().data_mut(|d| {
             d.insert_temp(egui::Id::unique("bar-art-hero-rect"), (art.translate(vec2(0.0, -slide_y)), thumb_r));
         });
+    }
+    if song_a > 0.0 && let Some(t) = &track {
+        // Fading over Now playing, it only draws: no clicks, no menus.
+        let mut fading = in_np.then(|| {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(full));
+            child.multiply_opacity(song_a);
+            child.visuals_mut().disabled_alpha = 1.0;
+            child.disable();
+            child
+        });
+        let ui: &mut Ui = match fading.as_mut() {
+            Some(child) => child,
+            None => &mut *ui,
+        };
+        let hero_hide_thumb = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("bar-hero-hide-thumb"))).unwrap_or(false);
         // Under the song, sized once the title and its buttons have been placed.
         let block_slot = chrome.track_block.map(|_| ui.painter().add(egui::Shape::Noop));
         let x = song_x;
@@ -3406,7 +3440,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
             app.actions.push(Action::OpenNowPlaying(!app.np_open));
         }
         // The bar's empty space has the song's menu as well, not only the part by its title (#973).
-        let mut menu_on = vec![bar_space, song_menu];
+        let mut menu_on = if in_np { vec![song_menu] } else { vec![bar_space, song_menu] };
         if let Some(secs) = look.chrome.disc_secs {
             // A record peeking out from behind the thumbnail, spinning while it plays.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
@@ -3772,7 +3806,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
         app.actions.push(Action::Mini(true));
     }
     if fold < 6 && right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
-        if !show_song_meta && app.np_open {
+        if in_np && app.np_open {
             app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
         } else {
             app.toggle_queue();
@@ -3781,7 +3815,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
     // Not lit for a song without lyrics: now playing shows its artwork instead.
     let lyrics_on = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
     if fold < 3 && right_btn(ui, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
-        if !show_song_meta && app.np_open {
+        if in_np && app.np_open {
             app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
         } else {
             app.toggle_lyrics();
