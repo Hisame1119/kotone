@@ -5255,7 +5255,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               document: doc,
               positionMsListenable: positionNotifier,
               offsetMs:
-                  settings.effectiveOffsetMs +
+                  settings.effectiveOffsetMsFor(
+                    video: playerState.usesVideoLyricsTiming,
+                  ) +
                   playerState.activeVideoLyricsOffsetMs,
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
@@ -7285,6 +7287,12 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
     final playerState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
+    final isVideoTiming = playerState.usesVideoLyricsTiming;
+    final showTimingMode = playerState.hasSeparateVideoLyricsTiming;
+    final trackOffsetMs = settings.trackOffsetMsFor(video: isVideoTiming);
+    final effectiveOffsetMs = settings.effectiveOffsetMsFor(
+      video: isVideoTiming,
+    );
     String signed(int ms) => isolateOffsetText(context, formatSignedOffset(ms));
 
     return LyricsSettingsPage(
@@ -7314,21 +7322,49 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
             LyricsOffsetControl(
               keyPrefix: 'lyrics_offset',
               title: l10n.playerLyricsTrackOffsetTitle,
-              valueMs: settings.offsetMs,
+              modeLabel: showTimingMode
+                  ? (isVideoTiming
+                        ? l10n.playerLyricsOffsetModeVideo
+                        : l10n.playerLyricsOffsetModeSong)
+                  : null,
+              modeIcon: showTimingMode
+                  ? (isVideoTiming
+                        ? Icons.smart_display_rounded
+                        : Icons.headphones_rounded)
+                  : null,
+              valueMs: trackOffsetMs,
               sliderMinMs: LyricsSettingsState.minTrackOffsetSliderMs,
               sliderMaxMs: LyricsSettingsState.maxTrackOffsetSliderMs,
               minMs: LyricsSettingsState.minTrackOffsetMs,
               maxMs: LyricsSettingsState.maxTrackOffsetMs,
-              onChanged: (ms) => unawaited(notifier.setOffsetMs(ms)),
-              onAdjust: (delta) => unawaited(notifier.adjustOffsetMs(delta)),
-              onReset: () => unawaited(notifier.resetOffsetMs()),
+              onChanged: (ms) => unawaited(
+                isVideoTiming
+                    ? notifier.setVideoOffsetMs(ms)
+                    : notifier.setOffsetMs(ms),
+              ),
+              onAdjust: (delta) => unawaited(
+                isVideoTiming
+                    ? notifier.adjustVideoOffsetMs(delta)
+                    : notifier.adjustOffsetMs(delta),
+              ),
+              onReset: () => unawaited(
+                isVideoTiming
+                    ? notifier.resetVideoOffsetMs()
+                    : notifier.resetOffsetMs(),
+              ),
               summary: settings.globalOffsetMs == 0
                   ? null
-                  : l10n.playerLyricsOffsetSummary(
-                      signed(settings.globalOffsetMs),
-                      signed(settings.offsetMs),
-                      signed(settings.effectiveOffsetMs),
-                    ),
+                  : (isVideoTiming
+                        ? l10n.playerLyricsVideoOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )
+                        : l10n.playerLyricsOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )),
             ),
             if (outcome != null)
               Padding(
