@@ -1,6 +1,6 @@
 //! What clicks and keys ask for: the actions pages queue up, and keyboard shortcuts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::backend::{LinkUse, Req, UnlikeVersions};
@@ -11,7 +11,7 @@ use crate::ytm::SongRating;
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
-use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
+use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, mobile_sheet, nowplaying, palette, transfer};
 
 /// The Compact sheet's closing-display tab after an explicit lyrics
 /// ON/OFF. Only a Compact-side ON, which opens the lyrics sheet to
@@ -442,6 +442,17 @@ impl App {
                 }
                 let playlist = c.id.clone();
                 self.remove_playlist_rows(playlist, &rows);
+            }
+            Action::RemoveFromHistory(video_id) => {
+                if let Some(req) = prepare_history_removal(
+                    self.logged_in,
+                    &self.history_remove_tokens,
+                    &mut self.history_removing,
+                    self.backend.api().epoch(),
+                    video_id,
+                ) {
+                    self.backend.request(req);
+                }
             }
             // The row a queued song was played from; one gone meanwhile stays gone.
             Action::RemoveQueuedFromPlaylist(row) => {
@@ -874,24 +885,61 @@ impl App {
         if full && self.np_open {
             self.toggle_fullscreen(ctx);
         }
-        // A menu or dialog that's open takes this Esc for itself.
-        if esc && !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.top_modal_layer()).is_none() {
-            if self.row_drag.take().is_some() {
-                // Just the drag.
-            } else if self.fullscreen {
-                self.set_fullscreen(ctx, false);
-            } else if self.settings_open && !self.np_open {
-                // A search first, then Settings itself.
-                if self.settings_query.is_empty() {
-                    self.settings_open = false;
-                } else {
-                    self.settings_query.clear();
+        if esc {
+            let compact_sheet = nowplaying::compact_sheet_state(self, ctx);
+            let queue_sel_shown = queue_selection_shown(
+                self.np_open,
+                self.compact_shown(),
+                self.compact_dest(),
+                self.np_tab,
+                self.compact_np_tab,
+                compact_sheet,
+                self.queue_open,
+            );
+            let state = EscapeState {
+                covered,
+                row_drag: self.row_drag.is_some(),
+                mobile_sheet_open: mobile_sheet::sheet_open(self.mobile_sheet.is_some(), self.compact_dest()),
+                fullscreen: self.fullscreen,
+                settings_open: self.settings_open,
+                settings_has_query: !self.settings_query.is_empty(),
+                queue_selection_active: self.queue.sel.on && queue_sel_shown,
+                compact_sheet,
+                np_open: self.np_open,
+            };
+            if let Some(step) = escape_step(state) {
+                consume_escape(ctx);
+                match step {
+                    EscapeStep::CancelRowDrag => {
+                        self.row_drag = None;
+                    }
+                    EscapeStep::StepBackMobileSheet => {
+                        self.mobile_sheet = self.mobile_sheet.as_ref().and_then(mobile_sheet::MobileSheet::parent);
+                    }
+                    EscapeStep::ExitFullscreen => {
+                        self.set_fullscreen(ctx, false);
+                    }
+                    EscapeStep::ClearSettingsQuery => {
+                        self.settings_query.clear();
+                    }
+                    EscapeStep::CloseSettings => {
+                        self.settings_open = false;
+                    }
+                    EscapeStep::ClearQueueSelection => {
+                        self.queue.sel.clear();
+                    }
+                    EscapeStep::CancelCompactSheetDrag => {
+                        // Consuming Escape stops lower layers; egui already cleared the
+                        // dragged widget id at frame start, so `nowplaying` cancels and
+                        // settles the drag on its own.
+                    }
+                    EscapeStep::CloseCompactSheet => {
+                        nowplaying::close_compact_sheet(self, ctx);
+                    }
+                    EscapeStep::CloseNowPlaying => {
+                        self.np_open = false;
+                    }
                 }
-            } else if self.queue.sel.on && self.queue_shown() {
-                // Picking in the queue: its Esc, not the panel behind the picks.
-                self.queue.sel.clear();
-            } else {
-                self.np_open = false;
             }
         }
         if vol_up || vol_down {
@@ -1216,6 +1264,115 @@ pub(super) fn tenth_of(tenth: u8, total: f32) -> Option<f32> {
 /// Now playing after N: shut if open, open if a song is on, on the same panel either way.
 fn now_playing_toggled(open: bool, tab: NpTab, song: bool) -> (bool, NpTab) {
     (!open && song, tab)
+}
+
+/// Prepare a `Req::RemoveFromHistory` without mutating the visible history list or tokens
+/// until the server confirms removal, guarding against signed-out/missing-token/duplicate sends.
+fn prepare_history_removal(
+    logged_in: bool,
+    remove_tokens: &HashMap<String, Vec<String>>,
+    removing: &mut HashSet<String>,
+    epoch: u64,
+    video_id: String,
+) -> Option<Req> {
+    if !logged_in {
+        return None;
+    }
+    let tokens = remove_tokens.get(&video_id).filter(|t| !t.is_empty())?.clone();
+    if !removing.insert(video_id.clone()) {
+        return None;
+    }
+    Some(Req::RemoveFromHistory { video_id, tokens, epoch })
+}
+
+/// Snapshot of the layered UI state checked when Escape is pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct EscapeState {
+    covered: bool,
+    row_drag: bool,
+    mobile_sheet_open: bool,
+    fullscreen: bool,
+    settings_open: bool,
+    settings_has_query: bool,
+    queue_selection_active: bool,
+    compact_sheet: nowplaying::CompactSheetState,
+    np_open: bool,
+}
+
+/// The single layer Escape should dismiss on this press.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EscapeStep {
+    CancelRowDrag,
+    StepBackMobileSheet,
+    ExitFullscreen,
+    ClearSettingsQuery,
+    CloseSettings,
+    ClearQueueSelection,
+    CancelCompactSheetDrag,
+    CloseCompactSheet,
+    CloseNowPlaying,
+}
+
+/// Whether queue multi-selection is currently visible to Escape.
+fn queue_selection_shown(
+    np_open: bool,
+    compact_shown: bool,
+    compact_dest: bool,
+    np_tab: NpTab,
+    compact_np_tab: NpTab,
+    compact_sheet: nowplaying::CompactSheetState,
+    queue_open: bool,
+) -> bool {
+    if np_open && compact_shown && compact_dest {
+        compact_np_tab == NpTab::UpNext && compact_sheet == nowplaying::CompactSheetState::Open
+    } else if np_open {
+        np_tab == NpTab::UpNext
+    } else {
+        queue_open
+    }
+}
+
+/// Decide the single layer Escape closes next.
+fn escape_step(state: EscapeState) -> Option<EscapeStep> {
+    if state.covered {
+        return None;
+    }
+    if state.row_drag {
+        return Some(EscapeStep::CancelRowDrag);
+    }
+    if state.mobile_sheet_open {
+        return Some(EscapeStep::StepBackMobileSheet);
+    }
+    if state.fullscreen {
+        return Some(EscapeStep::ExitFullscreen);
+    }
+    if state.settings_open && !state.np_open {
+        return Some(if state.settings_has_query {
+            EscapeStep::ClearSettingsQuery
+        } else {
+            EscapeStep::CloseSettings
+        });
+    }
+    if state.queue_selection_active {
+        return Some(EscapeStep::ClearQueueSelection);
+    }
+    match state.compact_sheet {
+        nowplaying::CompactSheetState::Dragging => return Some(EscapeStep::CancelCompactSheetDrag),
+        nowplaying::CompactSheetState::Open => return Some(EscapeStep::CloseCompactSheet),
+        nowplaying::CompactSheetState::Closed => {}
+    }
+    if state.np_open {
+        return Some(EscapeStep::CloseNowPlaying);
+    }
+    None
+}
+
+/// Remove every Escape press event from `ctx` once a layer has handled it, so
+/// layers drawn later in the frame do not react to the same key press.
+pub(super) fn consume_escape(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }));
+    });
 }
 
 #[cfg(test)]
@@ -1551,5 +1708,195 @@ mod lyrics_closing_tab_tests {
         // Any other OFF leaves the closing tab alone.
         assert_eq!(lyrics_closing_tab_after_explicit(Some(Related), UpNext, false, true), Some(Related));
         assert_eq!(lyrics_closing_tab_after_explicit(None, Art, false, false), None);
+    }
+}
+
+#[cfg(test)]
+mod escape_step_tests {
+    use super::*;
+    use nowplaying::CompactSheetState;
+
+    #[test]
+    fn narrow_escape_closes_mobile_sheet_then_now_playing() {
+        let mut s = EscapeState { mobile_sheet_open: true, np_open: true, ..Default::default() };
+        assert_eq!(escape_step(s), Some(EscapeStep::StepBackMobileSheet));
+        s.mobile_sheet_open = false;
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseNowPlaying));
+        s.np_open = false;
+        assert_eq!(escape_step(s), None);
+    }
+
+    #[test]
+    fn escape_unwinds_full_narrow_stack_one_layer_at_a_time() {
+        let track = Track { id: "t1".into(), ..Track::default() };
+        let mut sheet = Some(mobile_sheet::MobileSheet::LyricSource { track });
+        let mut s = EscapeState {
+            covered: true,
+            row_drag: true,
+            mobile_sheet_open: true,
+            fullscreen: true,
+            settings_open: true,
+            settings_has_query: true,
+            queue_selection_active: true,
+            compact_sheet: CompactSheetState::Open,
+            np_open: true,
+        };
+        // Dialog / popup / palette in front: shortcuts must not touch layers behind it.
+        assert_eq!(escape_step(s), None);
+        s.covered = false;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::CancelRowDrag));
+        s.row_drag = false;
+
+        // Sub-sheet steps back to its parent sheet first, then the parent closes.
+        assert_eq!(escape_step(s), Some(EscapeStep::StepBackMobileSheet));
+        sheet = sheet.as_ref().and_then(mobile_sheet::MobileSheet::parent);
+        assert!(matches!(sheet, Some(mobile_sheet::MobileSheet::NowPlayingOptions { .. })));
+        s.mobile_sheet_open = sheet.is_some();
+
+        assert_eq!(escape_step(s), Some(EscapeStep::StepBackMobileSheet));
+        sheet = sheet.as_ref().and_then(mobile_sheet::MobileSheet::parent);
+        assert!(sheet.is_none());
+        s.mobile_sheet_open = false;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::ExitFullscreen));
+        s.fullscreen = false;
+
+        // Settings stays behind Now Playing while `np_open` is true.
+        assert_eq!(escape_step(s), Some(EscapeStep::ClearQueueSelection));
+        s.queue_selection_active = false;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseCompactSheet));
+        s.compact_sheet = CompactSheetState::Closed;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseNowPlaying));
+        s.np_open = false;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::ClearSettingsQuery));
+        s.settings_has_query = false;
+
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseSettings));
+        s.settings_open = false;
+
+        assert_eq!(escape_step(s), None);
+    }
+
+    #[test]
+    fn dragging_compact_sheet_cancels_drag_without_closing_now_playing() {
+        assert!(!queue_selection_shown(
+            true,
+            true,
+            true,
+            NpTab::UpNext,
+            NpTab::UpNext,
+            CompactSheetState::Dragging,
+            false,
+        ));
+        let s = EscapeState { compact_sheet: CompactSheetState::Dragging, np_open: true, ..Default::default() };
+        assert_eq!(escape_step(s), Some(EscapeStep::CancelCompactSheetDrag));
+    }
+
+    #[test]
+    fn queue_selection_visibility_matches_narrow_and_wide_layouts() {
+        // Narrow Now Playing: only when the Up Next sheet is actually open.
+        assert!(queue_selection_shown(true, true, true, NpTab::Art, NpTab::UpNext, CompactSheetState::Open, false));
+        assert!(!queue_selection_shown(true, true, true, NpTab::UpNext, NpTab::Lyrics, CompactSheetState::Open, false));
+        assert!(!queue_selection_shown(true, true, true, NpTab::UpNext, NpTab::UpNext, CompactSheetState::Closed, false));
+        assert!(!queue_selection_shown(true, true, true, NpTab::UpNext, NpTab::UpNext, CompactSheetState::Dragging, false));
+        // Wide Now Playing (or mid-transition): keeps the existing `np_tab` check.
+        assert!(queue_selection_shown(true, false, false, NpTab::UpNext, NpTab::Art, CompactSheetState::Closed, false));
+        assert!(queue_selection_shown(true, true, false, NpTab::UpNext, NpTab::Art, CompactSheetState::Closed, false));
+        assert!(!queue_selection_shown(true, false, false, NpTab::Lyrics, NpTab::UpNext, CompactSheetState::Closed, false));
+        // Outside Now Playing: keeps `queue_open`.
+        assert!(queue_selection_shown(false, true, true, NpTab::Art, NpTab::Art, CompactSheetState::Closed, true));
+        assert!(!queue_selection_shown(false, false, false, NpTab::UpNext, NpTab::UpNext, CompactSheetState::Closed, false));
+    }
+
+    #[test]
+    fn escape_is_consumed_only_when_a_layer_handles_it() {
+        use egui::{Event, Key, Modifiers, RawInput};
+        let ctx = egui::Context::default();
+        let esc = |modifiers| Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers };
+
+        // Handled layer: Escape is consumed so a page behind it sees `false`.
+        let mut behind_saw_esc = true;
+        let mut out = ctx.run_ui(RawInput { events: vec![esc(Modifiers::NONE)], ..Default::default() }, |ui| {
+            let step = escape_step(EscapeState { np_open: true, ..Default::default() });
+            assert_eq!(step, Some(EscapeStep::CloseNowPlaying));
+            consume_escape(ui.ctx());
+            behind_saw_esc = ui.ctx().input(|i| i.key_pressed(Key::Escape));
+        });
+        out.textures_delta.clear();
+        assert!(!behind_saw_esc);
+
+        // Nothing handled: Escape stays in input for widgets/selection bars below.
+        let mut behind_saw_esc = false;
+        let mut out = ctx.run_ui(RawInput { events: vec![esc(Modifiers::NONE)], ..Default::default() }, |ui| {
+            let step = escape_step(EscapeState::default());
+            assert_eq!(step, None);
+            behind_saw_esc = ui.ctx().input(|i| i.key_pressed(Key::Escape));
+        });
+        out.textures_delta.clear();
+        assert!(behind_saw_esc);
+    }
+
+    #[test]
+    fn wide_layout_escape_keeps_existing_priority() {
+        let mut s = EscapeState {
+            fullscreen: true,
+            settings_open: true,
+            settings_has_query: true,
+            queue_selection_active: true,
+            compact_sheet: CompactSheetState::Closed,
+            np_open: true,
+            ..Default::default()
+        };
+        assert_eq!(escape_step(s), Some(EscapeStep::ExitFullscreen));
+        s.fullscreen = false;
+        assert_eq!(escape_step(s), Some(EscapeStep::ClearQueueSelection));
+        s.queue_selection_active = false;
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseNowPlaying));
+        s.np_open = false;
+        assert_eq!(escape_step(s), Some(EscapeStep::ClearSettingsQuery));
+        s.settings_has_query = false;
+        assert_eq!(escape_step(s), Some(EscapeStep::CloseSettings));
+        s.settings_open = false;
+        assert_eq!(escape_step(s), None);
+    }
+}
+
+#[cfg(test)]
+mod history_removal_request_tests {
+    use super::*;
+
+    #[test]
+    fn request_keeps_tokens_guards_duplicates_and_rejects_missing_or_signed_out() {
+        let tokens = HashMap::from([
+            ("a".to_owned(), vec!["t1".to_owned(), "t2".to_owned()]),
+            ("empty".to_owned(), Vec::new()),
+        ]);
+        let mut removing = HashSet::new();
+
+        // Signed out or missing/empty tokens send nothing and do not mark in-flight.
+        assert!(prepare_history_removal(false, &tokens, &mut removing, 7, "a".to_owned()).is_none());
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "missing".to_owned()).is_none());
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "empty".to_owned()).is_none());
+        assert!(removing.is_empty());
+
+        // First valid request builds Req::RemoveFromHistory and marks in-flight while leaving tokens intact.
+        let req = prepare_history_removal(true, &tokens, &mut removing, 7, "a".to_owned()).expect("request built");
+        match req {
+            Req::RemoveFromHistory { video_id, tokens: sent, epoch } => {
+                assert_eq!(video_id, "a");
+                assert_eq!(sent, vec!["t1".to_owned(), "t2".to_owned()]);
+                assert_eq!(epoch, 7);
+            }
+            _ => panic!("expected Req::RemoveFromHistory"),
+        }
+        assert!(removing.contains("a"));
+        assert_eq!(tokens.get("a").map(Vec::len), Some(2));
+
+        // Duplicate request while in-flight is ignored.
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "a".to_owned()).is_none());
     }
 }

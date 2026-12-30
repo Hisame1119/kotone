@@ -37,6 +37,7 @@ ui-add-queue = Tambah ke antrean
 ui-remove-queue = Hapus dari antrean
 ui-add-playlist = Tambah ke playlist
 ui-remove-playlist = Hapus dari playlist
+ui-remove-history = Hapus dari riwayat
 ui-save-library = Simpan ke koleksi
 ui-remove-library = Hapus dari koleksi
 ui-like = Suka

@@ -224,6 +224,20 @@ abstract interface class YtmSignedOutSearchApi {
   });
 }
 
+/// Paginated YouTube Music search API.
+abstract interface class YtmSearchPageApi {
+  Future<YtmSearchPage> searchPage(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  });
+
+  Future<YtmSearchPage> fetchSearchContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  });
+}
+
 /// 匿名ゲストおよび Google アカウント連携で動作する YouTube Music InnerTube API クライアント。
 class YtmInnerTubeClient
     implements
@@ -239,6 +253,7 @@ class YtmInnerTubeClient
         YtmFeedbackApi,
         YtmPodcastApi,
         YtmSignedOutSearchApi,
+        YtmSearchPageApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
@@ -315,6 +330,10 @@ class YtmInnerTubeClient
   /// audio, so a slow manifest must fall back to the direct stream quickly
   /// instead of holding the spinner for up to 3 seconds.
   static const Duration hlsManifestTimeout = Duration(milliseconds: 1200);
+
+  /// Upper bound for checking whether a direct stream is served to its end
+  /// (#418). Runs alongside the HLS manifest fetch, so both share one wait.
+  static const Duration rangeCheckTimeout = Duration(milliseconds: 1200);
 
   static const String webRemixClientVersion = '1.20250101.01.00';
   static const String webRemixUserAgent =
@@ -594,9 +613,23 @@ class YtmInnerTubeClient
     YtmSearchFilter filter = YtmSearchFilter.songs,
     CancelToken? cancelToken,
   }) async {
+    final page = await searchPage(
+      query,
+      filter: filter,
+      cancelToken: cancelToken,
+    );
+    return page.items;
+  }
+
+  @override
+  Future<YtmSearchPage> searchPage(
+    String query, {
+    YtmSearchFilter filter = YtmSearchFilter.songs,
+    CancelToken? cancelToken,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
-      return const [];
+      return const YtmSearchPage();
     }
     final body = <String, dynamic>{
       'query': trimmed,
@@ -607,7 +640,27 @@ class YtmInnerTubeClient
       body: body,
       cancelToken: cancelToken,
     );
-    return YtmInnerTubeParser.parseSearchResults(json);
+    return YtmInnerTubeParser.parseSearchPage(
+      json,
+      allowShelfContinuation: filter != YtmSearchFilter.all,
+    );
+  }
+
+  @override
+  Future<YtmSearchPage> fetchSearchContinuation(
+    String continuation, {
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = continuation.trim();
+    if (trimmed.isEmpty) {
+      return const YtmSearchPage();
+    }
+    final json = await _postWebRemix(
+      'search',
+      body: {'continuation': trimmed},
+      cancelToken: cancelToken,
+    );
+    return YtmInnerTubeParser.parseSearchPage(json);
   }
 
   @override
@@ -2042,6 +2095,11 @@ class YtmInnerTubeClient
   /// が 403）、途中で再生が止まるため。IOS_PRODUCER の URL は連続 Range
   /// 取得ができる。ライブ解決は従来順序のまま。
   ///
+  /// VISIONOS の直接 URL は、匿名セッションによっては先頭約 1MiB より先が
+  /// 403 になる（#418）。ライブ以外では返す前に末尾 1 バイトを確認し、
+  /// 断られたら IOS を飛ばして IOS_PRODUCER へ切り替える。切り替え先でも
+  /// 得られなければ VISIONOS の結果を返す。
+  ///
   /// UNPLAYABLE の有無と IOS の例外は戻り値で受け渡す
   /// （インスタンスフィールドだと再生とダウンロードの同時解決で競合する
   /// ため）。失敗分類（allRoutesRefused 等）は実際に試した経路集合で
@@ -2058,18 +2116,22 @@ class YtmInnerTubeClient
     final visionOs = await tryRoute('VISIONOS');
     final visionOsStream = visionOs.stream;
     if (visionOsStream != null) {
-      if (_preferNativeHls &&
-          !visionOsStream.isHls &&
-          visionOsStream.hlsUrl != null) {
-        final hlsAudio = await _resolveNativeHlsAudioStream(
-          visionOsStream,
-          resolution,
+      final refusedCheck = forLive
+          ? Future.value(false)
+          : _isDirectStreamRefused(visionOsStream, resolution);
+      // Awaited below; ignored only if the HLS step throws first.
+      refusedCheck.ignore();
+      final hlsAudio = await _preferredHlsAudio(visionOsStream, resolution);
+      if (await refusedCheck) {
+        _logAnonymousAttempt(
+          route: 'VISIONOS',
+          outcome: 'range_refused',
+          resolution: resolution,
         );
-        if (hlsAudio != null) {
-          return _AnonymousResult(stream: hlsAudio);
-        }
+        final producer = await _producerStreamAfterRefusal(videoId, resolution);
+        if (producer != null) return _AnonymousResult(stream: producer);
       }
-      return _AnonymousResult(stream: visionOsStream);
+      return _AnonymousResult(stream: hlsAudio ?? visionOsStream);
     }
 
     final routes = <_PlayerRouteResult>[visionOs];
@@ -2313,6 +2375,88 @@ class YtmInnerTubeClient
       }
     }
     return null;
+  }
+
+  /// Audio-only HLS made from [direct] where native playback prefers it.
+  Future<YtmStreamInfo?> _preferredHlsAudio(
+    YtmStreamInfo direct,
+    _AnonymousResolution resolution,
+  ) async {
+    if (!_preferNativeHls || direct.isHls || direct.hlsUrl == null) return null;
+    return _resolveNativeHlsAudioStream(direct, resolution);
+  }
+
+  /// Whether upstream refuses the end of [stream] (#418).
+  ///
+  /// Some anonymous sessions get URLs that are served only up to about 1 MiB.
+  /// A small range right after 1 MiB is still served there, so the last byte is
+  /// requested. Only a 403 counts: any other answer, an error or a timeout
+  /// leaves the stream in use. Throws only for a cancellation by the caller.
+  Future<bool> _isDirectStreamRefused(
+    YtmStreamInfo stream,
+    _AnonymousResolution resolution,
+  ) async {
+    if (stream.isLive || stream.isHls) return false;
+    final uri = Uri.tryParse(stream.url.trim());
+    if (uri == null || uri.scheme != 'https' || uri.path != '/videoplayback') {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    if (host != 'googlevideo.com' && !host.endsWith('.googlevideo.com')) {
+      return false;
+    }
+    final length = int.tryParse(uri.queryParameters['clen'] ?? '') ?? 0;
+    if (length <= 0) return false;
+    final last = length - 1;
+    try {
+      final status = await resolution.attempt((childToken) async {
+        final response = await _dio.get<ResponseBody>(
+          resolvePlaybackUrl(stream.url, isWeb: _isWeb),
+          options: Options(
+            headers: {...stream.headers, 'Range': 'bytes=$last-$last'},
+            responseType: ResponseType.stream,
+            validateStatus: (_) => true,
+          ),
+          cancelToken: childToken,
+        );
+        // Only the status matters. A server that ignores the range would send
+        // the whole file, so the transfer is stopped here. In dio only the
+        // token does that; the listener takes the resulting error.
+        response.data?.stream.listen((_) {}, onError: (Object _) {});
+        childToken.cancel('range checked');
+        return response.statusCode;
+      }, maxDuration: rangeCheckTimeout);
+      return status == 403;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The IOS_PRODUCER stream used instead of a refused VISIONOS one, or null if
+  /// there is none in time. Throws only for a cancellation by the caller.
+  Future<YtmStreamInfo?> _producerStreamAfterRefusal(
+    String videoId,
+    _AnonymousResolution resolution,
+  ) async {
+    try {
+      await _ensurePlayerVisitorData(resolution);
+      final producer = await _tryAudioRoute(
+        videoId,
+        'IOS_PRODUCER',
+        resolution,
+      );
+      final stream = producer.stream;
+      if (stream == null) return null;
+      return await _preferredHlsAudio(stream, resolution) ?? stream;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<YtmStreamInfo?> _resolveNativeHlsAudioStream(

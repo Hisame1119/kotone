@@ -575,6 +575,30 @@ void main() {
           greaterThan(13000),
         );
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+
+    testWidgets(
+      'phones keep the ambient background still and only sync position at ~4Hz',
+      (tester) async {
+        final h = await _mountFullPlayer(tester);
+        final result = await _FrameCounter.measure(
+          tester,
+          steps: 240, // 4s
+          onStep: (i, elapsedMs) {
+            if ((i + 1) % 12 == 0) {
+              h.audio.simulatePosition(10000 + elapsedMs);
+            }
+          },
+        );
+        expect(result.frames, lessThanOrEqualTo(22));
+        expect(result.frames, greaterThanOrEqualTo(10));
+        expect(result.fullScreenRebuilds, 0);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
     );
 
     testWidgets(
@@ -623,6 +647,7 @@ void main() {
         expect(fullResult.frames, greaterThanOrEqualTo(10));
         expect(fullResult.fullScreenRebuilds, 0);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
 
     testWidgets(

@@ -1464,12 +1464,19 @@ void main() {
     );
     expect(find.textContaining('プレイリスト • Me • 2曲'), findsOneWidget);
     expect(find.textContaining('自動プレイリスト • 1曲'), findsOneWidget);
-    // バッジ: 最近再生なし、ミックス（未保存所属曲あり）と
-    // ダウンロードした曲（単曲手動待機あり）はあり
+    // Waiting badges: none on recently played, clock icon (no spinner) on
+    // mix and downloaded songs while their tasks are queued.
     expect(
       find.descendant(
         of: recentRow,
         matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: recentRow,
+        matching: find.byIcon(Icons.schedule_rounded),
       ),
       findsNothing,
     );
@@ -1480,9 +1487,17 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(Key(k)),
-          matching: find.byType(CircularProgressIndicator),
+          matching: find.byIcon(Icons.schedule_rounded),
         ),
         findsOneWidget,
+        reason: k,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(Key(k)),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
         reason: k,
       );
     }
@@ -1978,5 +1993,172 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  });
+
+  group('downloaded collection artwork waiting vs running indicator', () {
+    testWidgets(
+      'shows progress ring only when a member runs and clock when only waiting',
+      (tester) async {
+        final runningCol = DownloadedCollectionRecord.withTracks(
+          id: 'VLPL_RUN',
+          title: 'Running List',
+          isPlaylist: true,
+          tracks: [_t('r_done'), _t('r_run'), _t('r_wait')],
+          downloadedAt: DateTime.utc(2026, 12, 30, 10),
+        );
+        final waitingCol = DownloadedCollectionRecord.withTracks(
+          id: 'VLPL_WAIT',
+          title: 'Waiting List',
+          isPlaylist: true,
+          tracks: [_t('w_done'), _t('w_wait1'), _t('w_wait2')],
+          downloadedAt: DateTime.utc(2026, 12, 30, 9),
+        );
+
+        // Waiting-only single manual task alongside running/waiting collections.
+        final stateWaitingSingles = DownloadsState(
+          isLoaded: true,
+          smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+          items: {
+            'single_done': _savedRecord('single_done'),
+            'r_done': _savedRecord('r_done'),
+            'w_done': _savedRecord('w_done'),
+          },
+          collections: {'VLPL_RUN': runningCol, 'VLPL_WAIT': waitingCol},
+          activeTasks: {
+            'r_run': DownloadProgress(
+              track: _t('r_run'),
+              progress: 0.4,
+              status: DownloadTaskStatus.downloading,
+              priority: DownloadPriority.manual,
+              sequence: 1,
+            ),
+            'r_wait': DownloadProgress(
+              track: _t('r_wait'),
+              status: DownloadTaskStatus.queued,
+              priority: DownloadPriority.manual,
+              sequence: 2,
+            ),
+            'w_wait1': DownloadProgress(
+              track: _t('w_wait1'),
+              status: DownloadTaskStatus.queued,
+              priority: DownloadPriority.manual,
+              sequence: 3,
+            ),
+            'w_wait2': DownloadProgress(
+              track: _t('w_wait2'),
+              status: DownloadTaskStatus.queued,
+              priority: DownloadPriority.manual,
+              sequence: 4,
+            ),
+            'single_wait': DownloadProgress(
+              track: _t('single_wait'),
+              status: DownloadTaskStatus.queued,
+              priority: DownloadPriority.singleManual,
+              sequence: 5,
+            ),
+          },
+        );
+
+        await _pump(
+          tester,
+          downloads: () => _SlowDownloads(stateWaitingSingles),
+        );
+        await _filter(tester, 'downloads');
+
+        final runGroup = find.byKey(const Key('downloaded_group_col:VLPL_RUN'));
+        expect(runGroup, findsOneWidget);
+        expect(
+          find.descendant(
+            of: runGroup,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: runGroup,
+            matching: find.byIcon(Icons.schedule_rounded),
+          ),
+          findsNothing,
+        );
+
+        final waitGroup = find.byKey(
+          const Key('downloaded_group_col:VLPL_WAIT'),
+        );
+        expect(waitGroup, findsOneWidget);
+        expect(
+          find.descendant(
+            of: waitGroup,
+            matching: find.byIcon(Icons.schedule_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: waitGroup,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+        );
+
+        final singlesGroup = find.byKey(
+          const Key('downloaded_group_downloaded_singles'),
+        );
+        expect(singlesGroup, findsOneWidget);
+        expect(
+          find.descendant(
+            of: singlesGroup,
+            matching: find.byIcon(Icons.schedule_rounded),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: singlesGroup,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _settle(tester, 2);
+
+        // Running single-manual task: Downloaded songs group shows ring.
+        final stateRunningSingles = DownloadsState(
+          isLoaded: true,
+          smartSettings: const SmartDownloadSettings(bannerDismissed: true),
+          items: {'single_done': _savedRecord('single_done')},
+          activeTasks: {
+            'single_run': DownloadProgress(
+              track: _t('single_run'),
+              progress: 0.25,
+              status: DownloadTaskStatus.downloading,
+              priority: DownloadPriority.singleManual,
+              sequence: 1,
+            ),
+          },
+        );
+        await _pump(
+          tester,
+          downloads: () => _SlowDownloads(stateRunningSingles),
+        );
+        await _filter(tester, 'downloads');
+
+        expect(
+          find.descendant(
+            of: singlesGroup,
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: singlesGroup,
+            matching: find.byIcon(Icons.schedule_rounded),
+          ),
+          findsNothing,
+        );
+      },
+    );
   });
 }

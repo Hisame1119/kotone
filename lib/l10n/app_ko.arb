@@ -330,7 +330,10 @@
   "playerLyricsReported": "신고됨",
   "playerLyricsTrackSection": "이 곡",
   "playerLyricsTrackOffsetTitle": "이 곡의 타이밍 조정",
+  "playerLyricsOffsetModeSong": "조정 대상: 곡",
+  "playerLyricsOffsetModeVideo": "조정 대상: 동영상",
   "playerLyricsOffsetSummary": "전체 {global} ms + 이 곡 {track} ms = 합계 {total} ms",
+  "playerLyricsVideoOffsetSummary": "전체 {global} ms + 이 동영상 {track} ms = 합계 {total} ms",
   "playerLyricsSourceDetail": "출처: {source}({sync})",
   "playerLyricsFromCache": "기기 캐시",
   "playerLyricsFromOnline": "온라인에서 가져옴",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Wi-Fi에서만 다운로드",
   "settingsSmartDownloadsWifiOnlySubtitle": "스마트 다운로드에만 적용돼요. 수동 다운로드는 제한하지 않아요.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{스마트 다운로드: {count}곡이 Wi-Fi 연결을 기다리고 있어요}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{스마트 다운로드: {count}곡이 인터넷 연결을 기다리고 있어요}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{스마트 다운로드: {count}곡이 인터넷 연결을 기다리고 있어요}}",
+  "explicitBadgeLabel": "선정적인 콘텐츠",
+  "searchLoadMore": "더 불러오기"
 }

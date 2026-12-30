@@ -104,4 +104,31 @@ void main() {
     expect(merged.first.videoId, 'a');
     expect(_ids(merged).where((id) => id == 'a'), hasLength(1));
   });
+
+  test('with recording off, every local play goes first, newest first', () {
+    // b is in the official history at an older place, c is not in it and is
+    // older than 15 minutes, d has no saved play time.
+    final merged = mergeRecentTracks(
+      local: [_t('b'), _t('c'), _t('d')],
+      playedAtMs: {'b': _at(10), 'c': _at(9)},
+      remote: [_t('x'), _t('b'), _t('y')],
+      remoteFetchedAtMs: _at(11),
+      recordingEnabled: false,
+      nowMs: _at(12),
+    );
+    expect(_ids(merged), ['b', 'c', 'd', 'x', 'y']);
+  });
+
+  test('with recording off, the list keeps its limit', () {
+    final merged = mergeRecentTracks(
+      local: [for (var i = 0; i < 30; i++) _t('l$i')],
+      playedAtMs: const {},
+      remote: [for (var i = 0; i < 40; i++) _t('r$i')],
+      recordingEnabled: false,
+      nowMs: _at(12),
+    );
+    expect(merged, hasLength(maxMergedRecentTracks));
+    expect(merged[29].videoId, 'l29');
+    expect(merged.last.videoId, 'r19');
+  });
 }

@@ -330,7 +330,10 @@
   "playerLyricsReported": "Sudah dilaporkan",
   "playerLyricsTrackSection": "Lagu ini",
   "playerLyricsTrackOffsetTitle": "Offset waktu untuk lagu ini",
+  "playerLyricsOffsetModeSong": "Menyesuaikan: Lagu",
+  "playerLyricsOffsetModeVideo": "Menyesuaikan: Video",
   "playerLyricsOffsetSummary": "Global {global} ms + lagu ini {track} ms = total {total} ms",
+  "playerLyricsVideoOffsetSummary": "Global {global} ms + video ini {track} ms = total {total} ms",
   "playerLyricsSourceDetail": "Sumber: {source} ({sync})",
   "playerLyricsFromCache": "Cache perangkat",
   "playerLyricsFromOnline": "Diambil secara online",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Unduh hanya melalui Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Hanya berlaku untuk unduhan pintar. Unduhan manual tidak dibatasi.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi internet}}",
+  "explicitBadgeLabel": "Eksplisit",
+  "searchLoadMore": "Muat lebih banyak"
 }

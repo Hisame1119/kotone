@@ -9,6 +9,7 @@ status-keeping-awake = Müzik çalınıyor
 status-removed-queue = Sıradan kaldırıldı
 status-cleared-queue = Sıra temizlendi
 status-removed-playlist = Oynatma listesinden kaldırıldı
+status-removed-history = Geçmişten kaldırıldı
 status-not-added-duplicates =
     { $count ->
         [one] Eklenmedi: zaten "{ $title }" içinde

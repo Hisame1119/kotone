@@ -8,10 +8,11 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// 毎フレーム `ImageFilter.blur` を生成せず、曲切替時のみ 1 度オフスクリーンブラーを焼き込んだ
 /// 128×128 テクスチャと手動バイリニア補間シェーダーで描画する。
-/// 動きが遅い背景のため定常更新は間引き（[frameInterval]、Web は発熱対策で約 10Hz）、
+/// 動きが遅い背景のため定常更新は間引き（[frameInterval]、約 30Hz）、
 /// 一時停止中・省電力時は定常タイマー自体を止めてフレーム描画を発生させない。
+/// スマホ（アプリとブラウザ）は発熱対策で常に静止させる（[hasSteadyMotion]）。
 /// [externalTickMs] が渡された場合は独自タイマーを作らず、呼び出し側の単一クロックへ同期する。
-/// テクスチャ差し替え・削除・シェーダー初回ロードは、表示中の値から連続に遷移する
+/// テクスチャ差し替え・削除・配色変更・シェーダー初回ロードは、表示中の値から連続に遷移する
 /// 一回限りのクロスフェード（[transitionInterval]、約 0.6 秒）で即時切替のチラつきを防ぐ。
 /// 遷移は定常クロックとは独立に進み、完了で止まる。
 /// ただし [AmbientBackgroundWidget.visible] が false の間（全画面プレイヤーが
@@ -27,19 +28,19 @@ class AmbientBackgroundWidget extends StatefulWidget {
     this.externalTickMs,
   });
 
-  /// 定常アンビエント更新間隔。ネイティブは約 30Hz、Web は発熱対策で約 10Hz。
-  static Duration frameIntervalFor({required bool isWeb}) => isWeb
-      ? const Duration(milliseconds: 100)
-      : const Duration(milliseconds: 33);
+  /// 定常アンビエント更新間隔（約 30Hz）。
+  static const Duration frameInterval = Duration(milliseconds: 33);
 
-  /// テストで Web 間引きを再現するための上書き口。
-  @visibleForTesting
-  static Duration? debugFrameIntervalOverride;
+  /// 定常の動きを付ける端末か。iOS / Android では発熱対策で静止させる。
+  ///
+  /// Web でも [defaultTargetPlatform] はブラウザの OS を返すため、スマホの
+  /// ブラウザも静止になる。画面幅では判定しない。
+  static bool get hasSteadyMotion => switch (defaultTargetPlatform) {
+    TargetPlatform.iOS || TargetPlatform.android => false,
+    _ => true,
+  };
 
-  static Duration get frameInterval =>
-      debugFrameIntervalOverride ?? frameIntervalFor(isWeb: kIsWeb);
-
-  /// テクスチャ遷移の刻み。定常間隔によらず約 30Hz で滑らかに進める。
+  /// テクスチャ・配色遷移の刻み。定常の動きの有無によらず約 30Hz で進める。
   static const Duration transitionInterval = Duration(milliseconds: 33);
 
   /// テクスチャ混合重みの上限（従来の固定値）。
@@ -69,7 +70,13 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   static const String _shaderAsset = 'shaders/ambient_blur.frag';
   static const int _artworkTexSize = 128;
 
-  ui.FragmentProgram? _program;
+  /// 使い回す唯一のシェーダー。描画のたびに作らず、明示的な dispose もしない。
+  ///
+  /// CanvasKit では記録済みの Picture がシェーダーの uniform 領域をコピーせずに
+  /// 参照し続ける。シェーダーが先に解放（GC または dispose）されると、表示中の
+  /// 背景が解放済みメモリを読んで黒や砂嵐になる（#388）。State が保持して寿命を
+  /// 表示より長くし、解放は State の破棄後に GC へ任せる。
+  ui.FragmentShader? _shader;
   ui.Image? _dummyTexture;
   ui.Image? _previousTexture;
   ui.Image? _artworkTexture;
@@ -131,7 +138,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
         return;
       }
       setState(() {
-        _program = program;
+        _shader = program.fragmentShader();
         _shaderReady = true;
       });
       _syncTransitionTimer();
@@ -339,10 +346,11 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   }
 
   bool get _transitionActive =>
-      _shaderReady &&
-      (_shaderIntro < 1 ||
-          _textureMix < 1 ||
-          _textureWeight != _textureWeightTarget);
+      _paletteLerp < 1 ||
+      (_shaderReady &&
+          (_shaderIntro < 1 ||
+              _textureMix < 1 ||
+              _textureWeight != _textureWeightTarget));
 
   void _syncTransitionTimer() {
     if (_transitionActive &&
@@ -368,6 +376,15 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     const dtSec = 33 / 1000.0;
     if (mounted) {
       setState(() {
+        if (_paletteLerp < 1) {
+          _paletteLerp = (_paletteLerp + dtSec / 0.6).clamp(0.0, 1.0);
+          _currentPalette = [
+            for (var i = 0; i < 3; i++)
+              Color.lerp(_fromPalette[i], _targetPalette[i], _paletteLerp)!,
+          ];
+        }
+        // シェーダー到着前は配色だけを進め、到着後のフェードを残す。
+        if (!_shaderReady) return;
         _shaderIntro = (_shaderIntro + dtSec / 0.6).clamp(0.0, 1.0);
         _textureMix = (_textureMix + dtSec / 0.6).clamp(0.0, 1.0);
         final weightStep =
@@ -436,7 +453,10 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   }
 
   bool get _shouldAnimate =>
-      _appResumed && !widget.lowPowerMode && !widget.paused;
+      AmbientBackgroundWidget.hasSteadyMotion &&
+      _appResumed &&
+      !widget.lowPowerMode &&
+      !widget.paused;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -501,18 +521,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   }
 
   void _advance(Duration step) {
-    final dtSec = step.inMicroseconds / 1000000.0;
-    _accumulatedSec += dtSec;
-
-    if (_paletteLerp < 1.0) {
-      _paletteLerp = (_paletteLerp + dtSec / 0.6).clamp(0.0, 1.0);
-      _currentPalette = [
-        Color.lerp(_fromPalette[0], _targetPalette[0], _paletteLerp)!,
-        Color.lerp(_fromPalette[1], _targetPalette[1], _paletteLerp)!,
-        Color.lerp(_fromPalette[2], _targetPalette[2], _paletteLerp)!,
-      ];
-    }
-
+    _accumulatedSec += step.inMicroseconds / 1000000.0;
     _timeNotifier.value = _accumulatedSec;
   }
 
@@ -534,10 +543,6 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       _resolveArtwork(widget.artworkProvider);
     }
 
-    if (oldWidget.visible != widget.visible) {
-      _syncTransitionTimer();
-    }
-
     if (oldWidget.lowPowerMode != widget.lowPowerMode ||
         oldWidget.paused != widget.paused ||
         oldWidget.externalTickMs != widget.externalTickMs) {
@@ -548,6 +553,8 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       }
       _syncTimer();
     }
+    // 表示状態・配色・省電力の変化で遷移の要否が変わる（冪等）。
+    _syncTransitionTimer();
   }
 
   @override
@@ -568,9 +575,9 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
   @override
   Widget build(BuildContext context) {
-    final program = _program;
+    final shader = _shader;
     final dummy = _dummyTexture;
-    if (program == null || dummy == null) {
+    if (shader == null || dummy == null) {
       return _buildFallback();
     }
 
@@ -582,7 +589,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
           Positioned.fill(
             child: CustomPaint(
               painter: AmbientShaderPainter(
-                program: program,
+                shader: shader,
                 timeNotifier: _timeNotifier,
                 palette: List<Color>.of(_currentPalette),
                 dummyTexture: dummy,
@@ -645,7 +652,7 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 @visibleForTesting
 class AmbientShaderPainter extends CustomPainter {
   AmbientShaderPainter({
-    required this.program,
+    required this.shader,
     required this.timeNotifier,
     required this.palette,
     required this.dummyTexture,
@@ -657,7 +664,8 @@ class AmbientShaderPainter extends CustomPainter {
     required this.lowPowerMode,
   }) : super(repaint: timeNotifier);
 
-  final ui.FragmentProgram program;
+  /// State が保持するシェーダー。ここでは作らず、dispose もしない。
+  final ui.FragmentShader shader;
   final ValueNotifier<double> timeNotifier;
   final List<Color> palette;
   final ui.Image dummyTexture;
@@ -676,7 +684,6 @@ class AmbientShaderPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final shader = program.fragmentShader();
     final cA = palette[0];
     final cB = palette[1];
     final cC = palette[2];
@@ -708,7 +715,7 @@ class AmbientShaderPainter extends CustomPainter {
   bool shouldRepaint(covariant AmbientShaderPainter oldDelegate) {
     // 一時停止中にパレットだけ変わった場合も再描画する
     // （timeNotifier が進まないため shouldRepaint で拾う必要がある）。
-    return oldDelegate.program != program ||
+    return oldDelegate.shader != shader ||
         oldDelegate.previousTexture != previousTexture ||
         oldDelegate.artworkTexture != artworkTexture ||
         oldDelegate.textureMix != textureMix ||
