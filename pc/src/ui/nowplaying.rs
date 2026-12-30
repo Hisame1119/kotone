@@ -7176,9 +7176,13 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
 /// The height of the menu's lyrics rows.
 const ROW: f32 = 32.0;
 
-/// A label with an on/off switch; the whole row toggles.
+/// A label with an on/off switch; the whole row toggles. A label too long to end before
+/// the switch wraps, and the row grows with it.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let w = ui.available_width();
+    // Less the space before the label (12), and the switch (32) with what's around it (8 + 11).
+    let text = widgets::galley_wrapped_based(ui, label, theme::regular(14.0), theme::text(), w - 63.0, usize::MAX, widgets::ui_base());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW.max(text.size().y + 14.0)), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
@@ -7187,7 +7191,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - text.size().y / 2.0), text, theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
@@ -7231,6 +7235,12 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_menu_switch_rows_label_stays_clear_of_its_switch() {
+        // As wide as `options_menu` opens it.
+        crate::ui::mobile_sheet::switch_row_checks::check(super::switch_row, 256.0, super::ROW);
+    }
+
     /// Reversing mid-flight starts the new leg at the flying rect itself:
     /// the position at the reversal instant is unchanged, in both legs.
     #[test]
