@@ -395,6 +395,7 @@ typedef DetachedPin = ({
 
 class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
   final Map<String, ({String? pinToken, String? unpinToken})> _tokenCache = {};
+  final Set<String> _confirmedServerPinnedKeys = {};
   int _generation = 0;
 
   @override
@@ -408,6 +409,7 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       authControllerProvider.select((s) => s.feedCacheScope),
     );
     _tokenCache.clear();
+    _confirmedServerPinnedKeys.clear();
     // ダウンロード記録の追加・補完で、ピンの尺を掃除し直す。
     ref.listen(downloadedRecordsRevisionProvider, (_, _) {
       scheduleMicrotask(() {
@@ -534,19 +536,45 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       return;
     }
 
-    final merged = <YtmTrack>[];
-    final seen = <String>{};
-    for (final item in serverPinned) {
-      final key = quickAccessTrackKey(item);
-      if (seen.add(key)) {
-        merged.add(item);
-        if (merged.length >= YtmQuickAccessStore.maxPinnedItems) break;
+    final serverPinnedByKey = <String, YtmTrack>{
+      for (final item in serverPinned) quickAccessTrackKey(item): item,
+    };
+    for (final key in serverUnpinnedKeys) {
+      if (!serverPinnedByKey.containsKey(key)) {
+        _confirmedServerPinnedKeys.remove(key);
       }
     }
+    _confirmedServerPinnedKeys.addAll(serverPinnedByKey.keys);
+
+    final merged = <YtmTrack>[];
+    final seen = <String>{};
     for (final item in current) {
       if (merged.length >= YtmQuickAccessStore.maxPinnedItems) break;
       final key = quickAccessTrackKey(item);
-      if (serverUnpinnedKeys.contains(key)) continue;
+      final refreshed = serverPinnedByKey[key];
+      if (refreshed == null && serverUnpinnedKeys.contains(key)) continue;
+      if (seen.add(key)) {
+        merged.add(refreshed ?? item);
+      }
+    }
+    for (final item in serverPinned) {
+      final key = quickAccessTrackKey(item);
+      if (seen.contains(key)) continue;
+      if (merged.length >= YtmQuickAccessStore.maxPinnedItems) {
+        var evictIndex = merged.indexWhere((existing) {
+          final existingKey = quickAccessTrackKey(existing);
+          return !serverPinnedByKey.containsKey(existingKey) &&
+              !_confirmedServerPinnedKeys.contains(existingKey);
+        });
+        if (evictIndex < 0) {
+          evictIndex = merged.indexWhere(
+            (existing) =>
+                !serverPinnedByKey.containsKey(quickAccessTrackKey(existing)),
+          );
+        }
+        if (evictIndex < 0) break;
+        seen.remove(quickAccessTrackKey(merged.removeAt(evictIndex)));
+      }
       if (seen.add(key)) {
         merged.add(item);
       }
@@ -576,6 +604,7 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     final index = current.indexWhere((t) => quickAccessTrackKey(t) == key);
     if (index < 0) return null;
     final pinned = current.removeAt(index);
+    _confirmedServerPinnedKeys.remove(key);
     final cached = _tokenCache[key];
     state = AsyncData(List<YtmTrack>.unmodifiable(current));
     await store.savePins(scope, current);
@@ -617,8 +646,14 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
     );
     if (!ref.mounted) return;
     final before = current.length;
-    current.removeWhere((t) => t.browseId == browseId);
+    final removedKeys = <String>[];
+    current.removeWhere((t) {
+      if (t.browseId != browseId) return false;
+      removedKeys.add(quickAccessTrackKey(t));
+      return true;
+    });
     if (current.length == before) return;
+    _confirmedServerPinnedKeys.removeAll(removedKeys);
     final cleaned = await _cleanPinDurations(current);
     if (!ref.mounted) return;
     state = AsyncData(List<YtmTrack>.unmodifiable(cleaned));
@@ -740,6 +775,12 @@ class YtmQuickAccessPinsNotifier extends AsyncNotifier<List<YtmTrack>> {
       }
     }
 
+    if (!nowPinned &&
+        ref.mounted &&
+        gen == _generation &&
+        ref.read(authControllerProvider).feedCacheScope == scope) {
+      _confirmedServerPinnedKeys.remove(targetKey);
+    }
     if (nowPinned &&
         ref.mounted &&
         ref.read(authControllerProvider).feedCacheScope == scope) {

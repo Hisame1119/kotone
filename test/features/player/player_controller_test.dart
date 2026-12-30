@@ -3222,6 +3222,107 @@ void main() {
       );
     });
 
+    group('history recording off (#345)', () {
+      List<String> shown(ProviderContainer c) => [
+        for (final t in c.read(playerControllerProvider).recentTracks)
+          t.videoId,
+      ];
+      const other = YtmTrack(videoId: 'other', title: 'O', artist: 'o');
+
+      Map<String, Object> savedPlays() => {
+        'ytm_recent_tracks_v1': jsonEncode([
+          fakeApi.trackB.toJson(),
+          fakeApi.trackA.toJson(),
+        ]),
+        'ytm_recent_played_at_v1': jsonEncode({
+          for (final (id, hours) in [('track_b', 1), ('track_a', 2)])
+            id: base.subtract(Duration(hours: hours)).millisecondsSinceEpoch,
+        }),
+      };
+
+      test('the latest play stays first after the history is refetched, '
+          'and nothing is sent', () async {
+        SharedPreferences.setMockInitialValues({
+          PlaybackHistoryNotifier.prefKey: false,
+        });
+        fakeApi.playbackHistory = [other, fakeApi.trackA];
+        final c = makeContainer(_signedIn('s1'));
+        final controller = start(c);
+        await _flushMicrotasks();
+        expect(shown(c), ['other', 'track_a']);
+
+        await controller.playTrack(
+          fakeApi.trackB,
+          fetchWatchNextContext: false,
+        );
+        await _flushMicrotasks();
+        controller.clock = () => base.add(const Duration(minutes: 5));
+        await controller.playTrack(
+          fakeApi.trackA,
+          fetchWatchNextContext: false,
+        );
+        await _flushMicrotasks();
+        expect(shown(c), ['track_a', 'track_b', 'other']);
+
+        // Past the 15 minutes in which a recorded play may still be missing.
+        controller.clock = () => base.add(const Duration(hours: 1));
+        await controller.refreshPlaybackHistory();
+        expect(shown(c), ['track_a', 'track_b', 'other']);
+        expect(fakeApi.historyCalls, isEmpty);
+        expect(fakeApi.watchTimeCalls, isEmpty);
+      });
+
+      test(
+        'a saved "off" that loads after the history rebuilds the list',
+        () async {
+          SharedPreferences.setMockInitialValues(savedPlays());
+          fakeApi.playbackHistory = [other, fakeApi.trackA];
+          final c = makeContainer(_signedIn('s1'));
+          start(c);
+          await _flushMicrotasks();
+          expect(shown(c), ['other', 'track_a']);
+
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(PlaybackHistoryNotifier.prefKey, false);
+          await c.read(playbackHistoryProvider.notifier).reloadFromPrefs();
+          await _flushMicrotasks();
+          expect(shown(c), ['track_b', 'track_a', 'other']);
+        },
+      );
+
+      test('starting with recording off lists the saved plays first', () async {
+        SharedPreferences.setMockInitialValues({
+          ...savedPlays(),
+          PlaybackHistoryNotifier.prefKey: false,
+        });
+        fakeApi.playbackHistory = [other, fakeApi.trackA];
+        final c = makeContainer(_signedIn('s1'));
+        start(c);
+        await _flushMicrotasks();
+        expect(shown(c), ['track_b', 'track_a', 'other']);
+        final state = c.read(playerControllerProvider);
+        expect(state.resumeCandidate?.videoId, 'track_b');
+        expect(state.resumeFromOtherDevice, isFalse);
+      });
+
+      test('switching the setting rebuilds the list both ways', () async {
+        SharedPreferences.setMockInitialValues(savedPlays());
+        fakeApi.playbackHistory = [other, fakeApi.trackA];
+        final c = makeContainer(_signedIn('s1'));
+        start(c);
+        await _flushMicrotasks();
+        final setting = c.read(playbackHistoryProvider.notifier);
+
+        await setting.setEnabled(false);
+        await _flushMicrotasks();
+        expect(shown(c), ['track_b', 'track_a', 'other']);
+
+        await setting.setEnabled(true);
+        await _flushMicrotasks();
+        expect(shown(c), ['other', 'track_a']);
+      });
+    });
+
     test('ローカル音源（デモ）の再生も再生時刻を記録する', () async {
       final c = makeContainer(const YtmAuthState());
       final controller = start(c);

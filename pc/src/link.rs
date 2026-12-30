@@ -175,8 +175,11 @@ mod tests {
 
     #[test]
     fn jams() {
+        assert_eq!(parse("kotone://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/abc234"), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), None);
     }
 
     /// Theme links aren't followed any more (#88): the app has only its own theme.

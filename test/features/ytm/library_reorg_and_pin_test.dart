@@ -512,6 +512,199 @@ void main() {
       expect(fakeClient.feedbackCalls, ['UNPIN_1', 'UNPIN_1']);
       expect(container.read(ytmQuickAccessPinsProvider).asData?.value, isEmpty);
     });
+
+    test('異なる順や部分応答の同期を繰り返しても既存ピンの順を保ち、その場で更新する', () async {
+      final fakeClient = _FakeLibraryClient();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+          authControllerProvider.overrideWith(
+            () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(ytmQuickAccessPinsProvider.future);
+      final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
+
+      YtmTrack pinSong(
+        String id, {
+        bool isPinned = true,
+        String? artworkUrl,
+        String? unpinToken,
+      }) => YtmTrack(
+        videoId: id,
+        title: 'Song $id',
+        artist: 'Artist',
+        artworkUrl: artworkUrl,
+        isPinned: isPinned,
+        pinFeedbackToken: 'PIN_$id',
+        unpinFeedbackToken: unpinToken ?? 'UNPIN_$id',
+      );
+
+      List<String> pinIds() => [
+        for (final t
+            in container.read(ytmQuickAccessPinsProvider).asData!.value)
+          t.videoId,
+      ];
+
+      // 初回同期（ホーム）
+      await notifier.syncFromRemoteItems([
+        pinSong('a'),
+        pinSong('b'),
+        pinSong('c'),
+        pinSong('d'),
+      ]);
+      expect(pinIds(), ['a', 'b', 'c', 'd']);
+
+      // 2番目と4番目が入れ替わった応答（ライブラリ）でも順序を保ち、項目情報は更新する
+      await notifier.syncFromRemoteItems([
+        pinSong('a'),
+        pinSong('d', artworkUrl: 'https://img/d2', unpinToken: 'UNPIN_D2'),
+        pinSong('c'),
+        pinSong('b', artworkUrl: 'https://img/b2', unpinToken: 'UNPIN_B2'),
+      ]);
+      expect(pinIds(), ['a', 'b', 'c', 'd']);
+      final updated = container.read(ytmQuickAccessPinsProvider).asData!.value;
+      expect(updated[1].artworkUrl, 'https://img/b2');
+      expect(updated[1].unpinFeedbackToken, 'UNPIN_B2');
+      expect(updated[3].artworkUrl, 'https://img/d2');
+      expect(updated[3].unpinFeedbackToken, 'UNPIN_D2');
+
+      // 部分応答でも順序を変えない
+      await notifier.syncFromRemoteItems([pinSong('d'), pinSong('b')]);
+      expect(pinIds(), ['a', 'b', 'c', 'd']);
+
+      // 新規ピンは末尾へ追加し、解除されたピンは除いて残りの順を保つ
+      await notifier.syncFromRemoteItems([
+        pinSong('c'),
+        pinSong('e'),
+        pinSong('a'),
+        pinSong('b', isPinned: false),
+      ]);
+      expect(pinIds(), ['a', 'c', 'd', 'e']);
+
+      // 続く別順の応答でも新しい並びが保たれる
+      await notifier.syncFromRemoteItems([
+        pinSong('e'),
+        pinSong('a'),
+        pinSong('d'),
+        pinSong('c'),
+      ]);
+      expect(pinIds(), ['a', 'c', 'd', 'e']);
+    });
+
+    test('同一応答に同じキーのピン止めと解除が混在しても削除せず位置を保つ', () async {
+      final fakeClient = _FakeLibraryClient();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+          authControllerProvider.overrideWith(
+            () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(ytmQuickAccessPinsProvider.future);
+      final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
+
+      YtmTrack pinSong(String id, {bool isPinned = true, String? artworkUrl}) =>
+          YtmTrack(
+            videoId: id,
+            title: 'Song $id',
+            artist: 'Artist',
+            artworkUrl: artworkUrl,
+            isPinned: isPinned,
+            pinFeedbackToken: 'PIN_$id',
+            unpinFeedbackToken: 'UNPIN_$id',
+          );
+
+      await notifier.syncFromRemoteItems([
+        pinSong('a'),
+        pinSong('b'),
+        pinSong('c'),
+      ]);
+
+      await notifier.syncFromRemoteItems([
+        pinSong('b', isPinned: false),
+        pinSong('b', isPinned: true, artworkUrl: 'https://img/b_keep'),
+      ]);
+      final pins = container.read(ytmQuickAccessPinsProvider).asData!.value;
+      expect(pins.map((t) => t.videoId).toList(), ['a', 'b', 'c']);
+      expect(pins[1].artworkUrl, 'https://img/b_keep');
+    });
+
+    test('上限9件時の部分応答で新規ピンを受けると未確認ピンを優先して押し出し確認済み順を保つ', () async {
+      final fakeClient = _FakeLibraryClient();
+      final container = ProviderContainer(
+        overrides: [
+          ytmInnerTubeClientProvider.overrideWithValue(fakeClient),
+          authControllerProvider.overrideWith(
+            () => _TestAuthController(YtmAuthState(credentials: _validCreds)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(ytmQuickAccessPinsProvider.future);
+      final notifier = container.read(ytmQuickAccessPinsProvider.notifier);
+
+      YtmTrack serverPin(String id) => YtmTrack(
+        videoId: id,
+        title: 'Song $id',
+        artist: 'Artist',
+        isPinned: true,
+        pinFeedbackToken: 'PIN_$id',
+        unpinFeedbackToken: 'UNPIN_$id',
+      );
+
+      List<String> pinIds() => [
+        for (final t
+            in container.read(ytmQuickAccessPinsProvider).asData!.value)
+          t.videoId,
+      ];
+
+      // サーバー確認済みの 8 件を同期
+      await notifier.syncFromRemoteItems([
+        for (var i = 1; i <= 8; i++) serverPin('p$i'),
+      ]);
+      // 端末のみの未確認ピンを 1 件追加して上限 9 件にする
+      await notifier.togglePin(
+        const YtmTrack(videoId: 'local_only', title: 'Local', artist: 'Artist'),
+      );
+      expect(pinIds(), [
+        'p1',
+        'p2',
+        'p3',
+        'p4',
+        'p5',
+        'p6',
+        'p7',
+        'p8',
+        'local_only',
+      ]);
+
+      // 部分応答で新規ピン x だけが届く → p1 ではなく local_only が押し出される
+      await notifier.syncFromRemoteItems([serverPin('x')]);
+      expect(pinIds(), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'x']);
+
+      // 続く逆順の全体応答でも確認済みピンの順序は崩れない
+      await notifier.syncFromRemoteItems([
+        serverPin('x'),
+        for (var i = 8; i >= 1; i--) serverPin('p$i'),
+      ]);
+      expect(pinIds(), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'x']);
+
+      // 9件すべてが今回の応答で確認済みなら、10件目は追加せず上限9件・既存順を保つ
+      await notifier.syncFromRemoteItems([
+        for (var i = 1; i <= 8; i++) serverPin('p$i'),
+        serverPin('x'),
+        serverPin('y'),
+      ]);
+      expect(pinIds(), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'x']);
+    });
   });
 
   group('ピンの尺掃除', () {

@@ -462,17 +462,21 @@ fn title_paint_mode(title_w: f32, view_w: f32, was_rolling: bool, wrap_reserved:
     }
 }
 
-/// Whether a rolling title may ask for the next frame: never while the
-/// window is hidden or minimised.
-fn marquee_repaint(rolling: bool, hidden: bool) -> bool {
-    rolling && !hidden
+/// Whether a rolling title may ask for the next frame: never while
+/// playback is paused or the window is hidden or minimised.
+fn marquee_repaint(rolling: bool, playing: bool, hidden: bool) -> bool {
+    rolling && playing && !hidden
 }
 
 #[derive(Clone, Debug)]
 struct MarqueeState {
     track_id: String,
     start: f64,
+    /// The title overflows and takes the one-line roll; kept while paused,
+    /// as the width hysteresis goes by it.
     rolling: bool,
+    /// The roll is advancing: rolling while playback runs.
+    moving: bool,
 }
 
 /// Paint the main-player title in `rect` as one line, rolling forever
@@ -480,25 +484,28 @@ struct MarqueeState {
 /// margin overflow wraps into its reserved height (`wrap_reserved`),
 /// so the caller falls back to the wrapped title. The phase survives
 /// width/font changes; a song change or a fresh roll restarts at the
-/// head stop.
+/// head stop. While paused the title stands still at its head on the same
+/// one line, and resuming restarts at the head stop.
 #[allow(clippy::too_many_arguments)]
-fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, hidden: bool, wrap_reserved: bool) -> bool {
+fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, playing: bool, hidden: bool, wrap_reserved: bool) -> bool {
     if theme::anim_off() {
         return false;
     }
     let g = ui.painter().layout_no_wrap(title.to_owned(), font, color);
     let title_w = g.size().x;
     let id = egui::Id::unique(state_key);
-    let mut st = ui.ctx().data(|d| d.get_temp::<MarqueeState>(id)).unwrap_or(MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false });
+    let mut st = ui.ctx().data(|d| d.get_temp::<MarqueeState>(id)).unwrap_or(MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false, moving: false });
     if st.track_id != track_id {
-        st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false };
+        st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false, moving: false };
     }
     let mode = title_paint_mode(title_w, rect.width(), st.rolling, wrap_reserved, false);
     let rolling = mode == TitlePaintMode::Roll;
-    if rolling && !st.rolling {
+    let moving = rolling && playing;
+    if moving && !st.moving {
         st.start = now;
     }
     st.rolling = rolling;
+    st.moving = moving;
     ui.ctx().data_mut(|d| d.insert_temp(id, st.clone()));
     if mode == TitlePaintMode::Wrap {
         // Overflowing only within the 4pt start margin and the wrapped
@@ -507,12 +514,12 @@ fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color:
         return false;
     }
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if rolling {
+    if moving {
         let off = marquee_offset(now - st.start, title_w, theme::anim_speed());
         painter.galley(pos2(rect.left() - off, rect.top()), g.clone(), color);
         painter.galley(pos2(rect.left() - off + title_w + 48.0, rect.top()), g, color);
         let viewport_hidden = ui.ctx().input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
-        if marquee_repaint(rolling, hidden || viewport_hidden) {
+        if marquee_repaint(rolling, playing, hidden || viewport_hidden) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         }
     } else {
@@ -727,12 +734,59 @@ pub(super) fn clear_tab_transition(ctx: &egui::Context) {
     });
 }
 
+/// Whether the Compact queue/lyrics/related sheet is closed, open, or mid-drag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CompactSheetState {
+    #[default]
+    Closed,
+    Open,
+    Dragging,
+}
+
+fn compact_sheet_state_from(
+    np_open: bool,
+    compact_shown: bool,
+    compact_dest: bool,
+    dragging: bool,
+    close_pending: bool,
+    open_full_pending: bool,
+    target: f32,
+) -> CompactSheetState {
+    if !np_open || !compact_shown || !compact_dest {
+        return CompactSheetState::Closed;
+    }
+    if dragging {
+        return CompactSheetState::Dragging;
+    }
+    if close_pending {
+        return CompactSheetState::Closed;
+    }
+    if open_full_pending || target > 0.01 {
+        return CompactSheetState::Open;
+    }
+    CompactSheetState::Closed
+}
+
+pub(super) fn compact_sheet_state(app: &App, ctx: &egui::Context) -> CompactSheetState {
+    let spring = ctx.data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+    compact_sheet_state_from(
+        app.np_open,
+        app.compact_shown(),
+        app.compact_dest(),
+        spring.dragging,
+        app.compact_sheet_close_pending,
+        app.compact_sheet_open_full_pending,
+        spring.target,
+    )
+}
+
 /// Close the Compact sheet to Peek. Closing from lyrics is an explicit
 /// lyrics OFF (synced, #24); from any other tab the PC tab is kept. The
 /// tab being closed from is remembered for drawing until Peek, so the
 /// content does not swap to the queue mid-close.
-fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
+pub(super) fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
     app.compact_queue_reset.clear();
+    app.compact_sheet_open_full_pending = false;
     clear_tab_transition(ctx);
     if matches!(app.compact_closing_tab, Some(tab) if tab != NpTab::Lyrics) && app.compact_np_tab == NpTab::Lyrics {
         // Already closing the displayed tab toward Peek after a PC-side
@@ -2876,7 +2930,7 @@ fn integrated_body(
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
         let title_rect = Rect::from_min_size(title_pos, vec2(geom.title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.playing(), app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
         }
 
@@ -4217,7 +4271,7 @@ fn compact_integrated_body(
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
         let title_rect = Rect::from_min_size(pos2(title_x, lay.title_y + dy), vec2(title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.playing(), app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
         }
 
@@ -7169,9 +7223,13 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
 /// The height of the menu's lyrics rows.
 const ROW: f32 = 32.0;
 
-/// A label with an on/off switch; the whole row toggles.
+/// A label with an on/off switch; the whole row toggles. A label too long to end before
+/// the switch wraps, and the row grows with it.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let w = ui.available_width();
+    // Less the space before the label (12), and the switch (32) with what's around it (8 + 11).
+    let text = widgets::galley_wrapped_based(ui, label, theme::regular(14.0), theme::text(), w - 63.0, usize::MAX, widgets::ui_base());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, ROW.max(text.size().y + 14.0)), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
@@ -7180,7 +7238,7 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    ui.painter().galley(pos2(rect.left() + 12.0, rect.center().y - text.size().y / 2.0), text, theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
@@ -7224,6 +7282,12 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_menu_switch_rows_label_stays_clear_of_its_switch() {
+        // As wide as `options_menu` opens it.
+        crate::ui::mobile_sheet::switch_row_checks::check(super::switch_row, 256.0, super::ROW);
+    }
+
     /// Reversing mid-flight starts the new leg at the flying rect itself:
     /// the position at the reversal instant is unchanged, in both legs.
     #[test]
@@ -7607,10 +7671,42 @@ mod tests {
         assert_eq!(super::title_reserve_h(205.0, 200.0, 20.0, 44.0, false), 20.0);
         assert_eq!(super::title_reserve_h(300.0, 200.0, 20.0, 44.0, true), 44.0);
         assert_eq!(super::title_reserve_h(180.0, 200.0, 20.0, 44.0, false), 44.0);
-        // No repaint is requested while hidden/minimised.
-        assert!(super::marquee_repaint(true, false));
-        assert!(!super::marquee_repaint(true, true));
-        assert!(!super::marquee_repaint(false, false));
+        // No repaint is requested while paused or hidden/minimised.
+        assert!(super::marquee_repaint(true, true, false));
+        assert!(!super::marquee_repaint(true, false, false));
+        assert!(!super::marquee_repaint(true, true, true));
+        assert!(!super::marquee_repaint(false, true, false));
+    }
+
+    /// Paused, a long title stands still at its head and asks for no frame;
+    /// resuming, even after a long pause without frames, restarts at the head stop.
+    #[test]
+    fn title_roll_stands_still_while_paused() {
+        use egui::{Color32, FontId, RawInput, Rect, pos2, vec2};
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(20.0, 10.0), vec2(100.0, 20.0));
+        // The x of each title painted, and whether the frame asked for another one.
+        let frame = |now: f64, playing: bool| -> (Vec<f32>, bool) {
+            let input = RawInput { time: Some(now), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                assert!(super::paint_title_roll(ui, rect, "A song title far too long for its room", FontId::proportional(14.0), Color32::WHITE, "song", now, "roll-test", playing, false, false));
+            });
+            out.textures_delta.clear();
+            let xs = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.pos.x) } else { None }).collect();
+            (xs, out.viewport_output[&egui::ViewportId::ROOT].repaint_delay < std::time::Duration::from_secs(1))
+        };
+        // egui asks for frames of its own at first.
+        for i in 0..5 {
+            frame(f64::from(i) * 0.1, true);
+        }
+        let (xs, repaint) = frame(3.0, true);
+        assert!(xs[0] < rect.left() && repaint, "{xs:?} {repaint}");
+        for now in [3.1, 3.2, 5.0] {
+            assert_eq!(frame(now, false), (vec![rect.left()], false), "paused at {now}");
+        }
+        let (xs, repaint) = frame(60.0, true);
+        assert!(xs[0] == rect.left() && repaint, "{xs:?} {repaint}");
+        assert!(frame(62.2, true).0[0] < rect.left());
     }
 
     /// The integrated title reservation covers the idle width as well
@@ -8074,6 +8170,82 @@ mod tests {
         assert!(super::tab_repress_closes(NpTab::Related, NpTab::Related));
         assert!(!super::tab_repress_closes(NpTab::UpNext, NpTab::Related));
         assert!(!super::tab_repress_closes(NpTab::Art, NpTab::Art));
+    }
+
+    #[test]
+    fn compact_sheet_state_respects_display_drag_pending_and_target() {
+        use super::{CompactSheetState, compact_sheet_state_from};
+        // Outside Compact Now Playing (or mid-transition), always Closed so wide
+        // Escape never touches a hidden sheet or toggles lyrics off.
+        assert_eq!(compact_sheet_state_from(false, true, true, true, false, true, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, false, true, true, false, true, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, false, true, false, true, 1.0), CompactSheetState::Closed);
+        // Active drag wins over pending flags and target.
+        assert_eq!(compact_sheet_state_from(true, true, true, true, true, false, 0.0), CompactSheetState::Dragging);
+        assert_eq!(compact_sheet_state_from(true, true, true, true, false, false, 0.5), CompactSheetState::Dragging);
+        // Pending close counts as Closed; pending full-open counts as Open.
+        assert_eq!(compact_sheet_state_from(true, true, true, false, true, false, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, true, 0.0), CompactSheetState::Open);
+        // Otherwise decided strictly by `target > 0.01`, ignoring in-flight `v`.
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.5), CompactSheetState::Open);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 1.0), CompactSheetState::Open);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.01), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.0), CompactSheetState::Closed);
+    }
+
+    #[test]
+    fn consumed_escape_still_cancels_active_sheet_drag() {
+        use super::{SheetDragFollow, SheetDragWidget, SheetDragged, sheet_drag_follow, sheet_stage_widgets};
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2};
+        let ctx = egui::Context::default();
+        let handle_id = egui::Id::unique("cmp-drw-sheet").with("sh-handle");
+        let handle_r = Rect::from_min_size(pos2(0.0, 200.0), vec2(360.0, 40.0));
+        let mut time = 0.0;
+        let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut run = |events: Vec<Event>, consume_first: bool| -> (Option<egui::Id>, bool) {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 640.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut dragged = None;
+            let mut saw_esc = false;
+            let mut out = ctx.run_ui(raw, |ui| {
+                if consume_first {
+                    super::super::actions::consume_escape(ui.ctx());
+                }
+                let _ = ui.interact(handle_r, handle_id, Sense::click_and_drag());
+                dragged = ui.ctx().dragged_id();
+                saw_esc = ui.input(|i| i.key_pressed(Key::Escape));
+            });
+            out.textures_delta.clear();
+            (dragged, saw_esc)
+        };
+        // Start a real drag on the sheet handle.
+        run(vec![], false);
+        run(vec![Event::PointerMoved(pos2(180.0, 220.0)), press(pos2(180.0, 220.0), true)], false);
+        let (dragged, _) = run(vec![Event::PointerMoved(pos2(180.0, 260.0))], false);
+        assert_eq!(dragged, Some(handle_id), "drag must be active before Escape");
+
+        // Press Escape while the pointer is still down; `shortcuts` consumes it
+        // before `nowplaying` runs. egui has already cleared `dragged_id` at
+        // frame start, so `sheet_drag_follow` still cancels the drag.
+        let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let (dragged_after, saw_esc_after) = run(vec![esc], true);
+        assert!(!saw_esc_after, "Escape must be consumed");
+        assert_eq!(dragged_after, None, "egui must have cleared dragged_id before shortcuts ran");
+        let classified = match dragged_after {
+            None => SheetDragged::None,
+            Some(id) if id == handle_id => SheetDragged::Sheet(SheetDragWidget::SheetHandle),
+            Some(_) => SheetDragged::Other,
+        };
+        assert_eq!(
+            sheet_drag_follow(classified, sheet_stage_widgets(true, false, false), saw_esc_after),
+            SheetDragFollow::Cancelled
+        );
     }
 
     #[test]

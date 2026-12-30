@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../domain/ytm_models.dart';
+import 'explicit_badge.dart';
 import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
@@ -155,7 +157,7 @@ class YtmShelfSection extends ConsumerWidget {
           )
         else
           SizedBox(
-            height: 142.0 + MediaQuery.textScalerOf(context).scale(48.0),
+            height: _carouselShelfHeight(context),
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
@@ -184,6 +186,36 @@ class YtmShelfSection extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Computes the horizontal carousel height from the actual card title and
+/// subtitle text styles so non-linear text scalers (e.g. Android 14+) and
+/// downscaling fit without vertical overflow.
+double _carouselShelfHeight(BuildContext context) {
+  final textTheme = Theme.of(context).textTheme;
+  final scaler = MediaQuery.textScalerOf(context);
+  final titleStyle = textTheme.bodyMedium;
+  final subtitleStyle = textTheme.bodySmall;
+
+  final titleFontSize = titleStyle?.fontSize ?? 14.0;
+  final titleLineHeight = titleStyle?.height ?? 1.43;
+  final subtitleFontSize = subtitleStyle?.fontSize ?? 12.0;
+  final subtitleLineHeight = subtitleStyle?.height ?? 1.33;
+
+  // Keep floors for the fixed-size chevron icon (18) in the title row and
+  // the explicit badge (12) in the subtitle row when text is scaled down.
+  final titleRowHeight = math.max(
+    scaler.scale(titleFontSize) * titleLineHeight,
+    18.0,
+  );
+  final subtitleRowHeight = math.max(
+    scaler.scale(subtitleFontSize) * subtitleLineHeight,
+    12.0,
+  );
+
+  // Fixed parts: vertical card padding (8) + artwork (134) + gaps (8 + 2) +
+  // rounding slack (2) = 154.
+  return (154.0 + titleRowHeight + subtitleRowHeight).ceilToDouble();
 }
 
 /// 棚・グリッドで使うカード（曲・アルバム・プレイリスト・アーティスト）。
@@ -231,6 +263,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
     final isCurrent = item.isPlayable && currentVideoId == item.videoId;
+    final showExplicit = item.isExplicit && item.isPlayable;
     final sub = ytmCardSubtitle(item);
     final surface = context.kotoneTheme;
     // アーティストは丸いアイコンで出す（公式と同じ）。
@@ -362,14 +395,28 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                       ],
                     ),
                   ),
-                  if (sub.isNotEmpty) ...[
+                  if (sub.isNotEmpty || showExplicit) ...[
                     const SizedBox(height: 2),
-                    Text(
-                      sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: surface.fg(0.62)),
+                    Row(
+                      children: [
+                        if (showExplicit) ...[
+                          ExplicitBadge(
+                            size: 12,
+                            backgroundColor: surface.fg(0.62),
+                          ),
+                          if (sub.isNotEmpty) const SizedBox(width: 4),
+                        ],
+                        if (sub.isNotEmpty)
+                          Expanded(
+                            child: Text(
+                              sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: surface.fg(0.62)),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ],

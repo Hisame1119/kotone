@@ -43,6 +43,7 @@
   - 再生／一時停止: `Key('player_play_pause_semantics')`、ラベルは `commonPlay`／`commonPause`／読み込み中 `menuLoading`。
   - ダウンロード: `Key('player_download_semantics')`、ラベルはツールチップと同じ文言（状態・待機順序を含む）。
 - 選択状態のあるチップは `MinTapTarget(selected:)` で選択状態を読み上げに出す。
+- 検索画面の種類チップ（`SearchScreen`）はアイコンと文字ラベル（`searchFilter*`）を並べて横スクロール表示し、固定高さにせず文字拡大に合わせて伸ばす（#347）。
 - 設定シートのヘッダー（`SheetHeaderBar`）は、先頭側に戻る（`SheetCircleButton` 塗りあり）、下位ページの末尾側に閉じる（`filled: false`、シート全体を閉じる）。配置は変えない。両端の置き位置は見た目の円の端が 12 になる 7（`_edgeInset`）。
 - 破壊的操作（ログアウト・削除）は確認ダイアログを挟む（`account_sheet.dart` の `_confirmSignOut`、`destructive: true`）。
 - 再生時間 `mm:ss`、シークバー、再生操作の並びは RTL でも反転しない（`Directionality(textDirection: TextDirection.ltr)` で固定）。
@@ -85,7 +86,7 @@
 |---|---|---|
 | ダウンロード曲の尺 | ダウンロード記録 `DownloadedTrackRecord.durationMs`（保存時のストリーム尺） | `resolveDuration`（`lib/features/player/domain/duration_resolution.dart`）: ストリーム尺 ＞ 記録 ms ＞ 記録の `track.durationSeconds` ＞ 入口の秒数。記録がある曲では入口へ戻さない（`allowEntryFallback: false`）。どれも無ければ尺なし（推測しない） |
 | 確定尺の反映 | `ResolvedDuration`（ms＋出所） | 報告尺の照合基準（`PlayerController._expectedDurationMs`）・表示・バックエンドへ渡す曲・キュー・シャッフル副本・最近再生を同じ値から作る（`applyResolvedDuration`）。掃除は `applyRecordDurations`（記録と照合できる曲だけ上書き、照合できない曲の尺は消さない） |
-| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
+| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない。公式履歴との並びは `mergeRecentTracks` が決め、記録オフの間は端末内の再生をすべて先頭に置く（公式に載らないため。#345）。並びは `playbackHistoryProvider` の値にも依存するので、値が変わったら `_applyMergedRecent` で作り直す |
 | 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
 | 歌詞のタイミング補正 | `LyricsOffsetStore`（曲 `lyrics_offset_ms::<videoId>`・動画 `lyrics_video_offset_ms::<videoId>`、設定バックアップ対象外） | 曲ごと・正規曲 ID（`canonicalCurrentTrack`）基準。同期評価は `playbackPosMs + offsetMs`。曲と動画で分けるのはペア曲（`paired`）で実際に動画バックエンド再生中のみ（`videoOnly`・`songOnly`・TV キャスト・オフライン音声フォールバックは曲側を使う）。動画側が未保存（`null`）の間は曲側を引き継ぎ、動画側で調整または 0 に戻した時点で `0` を含め独立保存する。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える。自動ペアリング補正（`activeVideoLyricsOffsetMs`）は全体＋曲/動画のクランプ後へ加算する |
 | 非表示にした歌詞 | `HiddenLyricsStore`（キー `hidden_lyrics_v1`、SharedPreferences） | 端末内のみ（設定バックアップ対象外）。Unison は `videoId`＋`unisonLyricsId`、非 Unison は正規化 `videoId`＋プロバイダ＋`syncLevel`・原文行の SHA-256 ハッシュで判定。全公開 API は内部直列チェーンで初回ロード完了を待ってから応答する。自動選択・キャッシュ復元・オフライン埋め込み歌詞から除外し、キャッシュ削除では消さない |
@@ -236,6 +237,7 @@
   - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
   - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
 - ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+- 待機中と実行中の表示（#336）: 進捗の輪（`CircularProgressIndicator`）は実行中（`DownloadsState.isRunning`）だけに出し、待機中（`queued`、再試行待ち・Wi-Fi 待ちを含む）は動かない時計の印（`Icons.schedule_rounded`）にする（キュー行・プレイヤー・曲の行・まとまり・エピソードのボタン共通）。`DownloadsState.isDownloading` は取り消し・二重投入判定のため待機中を含めたままにする。
 
 ---
 
@@ -244,13 +246,14 @@
 | 用途 | 使うもの |
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
-| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
+| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。一覧の `itemBuilder` の中だけでテーマを読むと、テーマを切り替えても項目が作り直されず前の色が残るため、外側の `build` で読んだ値を渡す（#317）。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
 | ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
 | タブバーの折りたたみ | `NavBarScrollTracker` |
 | 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| 露骨な曲の非表示・E マーク | 曲の一覧を足すときは画面の `build` で `hideExplicitProvider` と `filterExplicitTracks` / `filterExplicitShelves`（`ytm_models.dart`）を適用し、取得結果やキャッシュは変えない。該当曲（`isExplicit && isPlayable`）の E マークは共通部品 `ExplicitBadge`（`explicit_badge.dart`、読み上げ名 `explicitBadgeLabel`）を使い、曲の行・棚カード・ライブラリグリッドは副題の先頭（副題が空でも表示）、クイックアクセスは曲名の後ろへ置く。アルバム・プレイリストには付けない。非表示の対象外はダウンロード一覧、再生キューの既存行（再生時スキップで対応）、プレイリスト並べ替え画面、ポッドキャストのエピソード専用行（#319） |
 | エピソードの詳細・番組を開く | `showYtmEpisode`／`showYtmBrowseSheet(isPodcastShow:)`（`ytm_browse_sheet.dart`） |
 | エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |
@@ -308,7 +311,7 @@
 
 ## 現行の保留・一時切替
 
-- Web 版の扱い（#161）: リンク限定提供（公開案内・配布サイト／README／アプリからのリンクなし、`noindex, nofollow`）。ダウンロード入口・オフライン再生・再生履歴・Premium 高音質（保存値が `high` でも強制的に標準音質）・共有・WebView ログイン・アプリアイコン切替・画面常時オン・自動省電力・更新確認は対象外（`lib/core/platform/web_runtime.dart` の `isWebRuntime` で制御）。同一オリジンプロキシは `tool/serve_web.mjs`（サーバー側セッション無効＋訪問者ごとのブラウザ内完結 Cookie 認証、`/api/ytm-proxy` 3xx 遮断、`/api/stream-proxy`・`/api/hls-proxy` 毎ホップ許可リスト検証）で保守する。Web は動画バックエンドが無いため曲モード固定（曲/動画トグル非表示、`resolveActiveMediaMode` の動画対応可否で判定）で、バッファバーは `HTMLAudioElement.buffered` の実値（動画側と同じ意味論、live は 0）。匿名ストリーム解決は Web の通常解決だけ VISIONOS → IOS_PRODUCER → IOS の順（IOS 経路 URL は中継経由で先頭 1MiB までしか Range 取得できないため。ライブ解決は従来順序）。stream-proxy は googlevideo `/videoplayback` の Range を 1MiB 単位に丸め、Range 無し GET には先頭チャンクを合成し、開始位置が `clen` 以上ならローカルで 416 を返す。応答ごとに署名 URL を含まないマスク済みログを 1 行出す（#272）。
+- Web 版の扱い（#161）: リンク限定提供（公開案内・配布サイト／README／アプリからのリンクなし、`noindex, nofollow`）。ダウンロード入口・オフライン再生・再生履歴・Premium 高音質（保存値が `high` でも強制的に標準音質）・共有・WebView ログイン・アプリアイコン切替・画面常時オン・自動省電力・更新確認は対象外（`lib/core/platform/web_runtime.dart` の `isWebRuntime` で制御）。同一オリジンプロキシは `tool/serve_web.mjs`（サーバー側セッション無効＋訪問者ごとのブラウザ内完結 Cookie 認証、`/api/ytm-proxy` 3xx 遮断、`/api/stream-proxy`・`/api/hls-proxy` 毎ホップ許可リスト検証）で保守する。Web は動画バックエンドが無いため曲モード固定（曲/動画トグル非表示、`resolveActiveMediaMode` の動画対応可否で判定）で、バッファバーは `HTMLAudioElement.buffered` の実値（動画側と同じ意味論、live は 0）。匿名ストリーム解決は Web の通常解決だけ VISIONOS → IOS_PRODUCER → IOS の順（IOS 経路 URL は中継経由で先頭 1MiB までしか Range 取得できないため。ライブ解決は従来順序）。VISIONOS の URL も匿名セッションによっては同じ制限を受けるため、返す前の確認と切り替えを全プラットフォーム共通で行う（#418、`SPEC.md` の「音声ストリーム解決（匿名）」）。stream-proxy は googlevideo `/videoplayback` の Range を 1MiB 単位に丸め、Range 無し GET には先頭チャンクを合成し、開始位置が `clen` 以上ならローカルで 416 を返す。応答ごとに署名 URL を含まないマスク済みログを 1 行出す（#272）。
 - Web 版の起動経路（#276）: ビルドは `flutter build web --release --no-web-resources-cdn` を正とし、CanvasKit は外部 CDN ではなく同梱コピーを使う。`web/flutter_bootstrap.js` はカスタム bootstrap で Service Worker を登録しない（生成される自己解除スタブは配置に残し、既存登録が更新で解除できる形を保つ）。静的配信はファイル名にハッシュが無いため全て `no-store` とし、配置直後の新旧混在を防ぐ。`web/index.html` は初回フレームまで読み込み表示を出し、30 秒で再読み込み可能な失敗表示へ切り替える（初回フレームが来たら自動で消える）。
 - Web 版のドメイン差し替えリンク直接起動（#420）: `tool/serve_web.mjs` はドット入り `/@<handle>`（後続サブパス高々 1 段・ドット無し）を `index.html` へフォールバックし、`navigation/resolve_url` は `music` 限定・`application/json` 固定・`?prettyPrint=false` 固定・ポート／認証情報禁止・許可パス（`/@<handle>`・`/playlist?list=OLAK5uy_...`）検証の上で `{ context, url }` を再構築して転送する。アプリ側は `appRouterProvider` でリンク起動時の初期位置を `/home` に揃え、`WebLinkLaunchHost` が 1 ページ読み込み 1 回限りで `Uri.base` を解析し、`history.replaceState(history.state, '', '/#/home')` で履歴状態を保ったまま URL を整えて対象画面／全画面プレイヤー（配信中ライブはステーション）へ開く。
 - `KOTONE_IOS_LOCAL_PRECISE_TIMING`（`native_audio_backend.dart`）: iOS ローカルファイル再生の `preferPreciseDurationAndTiming` の検証用切替。既定は有効。実機 A/B の判断後に撤去する（判断基準は `docs/reports/report-precise-timing検証用切替段階A2-20261220204743.md`）。
