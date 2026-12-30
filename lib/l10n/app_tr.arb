@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Yalnızca Wi-Fi üzerinden indir",
   "settingsSmartDownloadsWifiOnlySubtitle": "Yalnızca akıllı indirmeler için geçerlidir. Manuel indirmeler kısıtlanmaz.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor}}",
+  "explicitBadgeLabel": "Müstehcen"
 }

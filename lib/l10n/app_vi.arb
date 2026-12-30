@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Chỉ tải xuống qua Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Chỉ áp dụng cho tải xuống thông minh. Tải xuống thủ công không bị giới hạn.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối internet}}",
+  "explicitBadgeLabel": "Nội dung nhạy cảm"
 }

@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "仅在 Wi-Fi 下下载",
   "settingsSmartDownloadsWifiOnlySubtitle": "仅适用于智能下载。不会限制手动下载。",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{智能下载：{count}首歌曲正在等待 Wi-Fi 连接}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智能下载：{count}首歌曲正在等待网络连接}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智能下载：{count}首歌曲正在等待网络连接}}",
+  "explicitBadgeLabel": "含露骨内容"
 }

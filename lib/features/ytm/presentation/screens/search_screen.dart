@@ -833,16 +833,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ],
                 ),
               ),
-              data: (shelves) => Column(
-                key: ValueKey<String>('search_explore_data_${shelves.length}'),
-                children: [
-                  for (var i = 0; i < shelves.length; i++)
-                    StaggeredFadeSlide(
-                      index: i.clamp(0, 6),
-                      child: YtmShelfSection(shelf: shelves[i]),
-                    ),
-                ],
-              ),
+              data: (rawShelves) {
+                final shelves = filterExplicitShelves(
+                  rawShelves,
+                  hideExplicit: ref.watch(hideExplicitProvider),
+                );
+                return Column(
+                  key: ValueKey<String>(
+                    'search_explore_data_${shelves.length}',
+                  ),
+                  children: [
+                    for (var i = 0; i < shelves.length; i++)
+                      StaggeredFadeSlide(
+                        index: i.clamp(0, 6),
+                        child: YtmShelfSection(shelf: shelves[i]),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ],

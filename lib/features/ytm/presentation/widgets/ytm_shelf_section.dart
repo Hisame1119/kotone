@@ -10,6 +10,7 @@ import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../domain/ytm_models.dart';
+import 'explicit_badge.dart';
 import 'library_collection_menu.dart';
 import 'ytm_artwork.dart';
 import 'ytm_browse_sheet.dart';
@@ -231,6 +232,7 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
       playerControllerProvider.select((s) => s.currentTrack?.videoId),
     );
     final isCurrent = item.isPlayable && currentVideoId == item.videoId;
+    final showExplicit = item.isExplicit && item.isPlayable;
     final sub = ytmCardSubtitle(item);
     final surface = context.kotoneTheme;
     // アーティストは丸いアイコンで出す（公式と同じ）。
@@ -362,14 +364,28 @@ class YtmShelfCardState extends ConsumerState<YtmShelfCard> {
                       ],
                     ),
                   ),
-                  if (sub.isNotEmpty) ...[
+                  if (sub.isNotEmpty || showExplicit) ...[
                     const SizedBox(height: 2),
-                    Text(
-                      sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: surface.fg(0.62)),
+                    Row(
+                      children: [
+                        if (showExplicit) ...[
+                          ExplicitBadge(
+                            size: 12,
+                            backgroundColor: surface.fg(0.62),
+                          ),
+                          if (sub.isNotEmpty) const SizedBox(width: 4),
+                        ],
+                        if (sub.isNotEmpty)
+                          Expanded(
+                            child: Text(
+                              sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: surface.fg(0.62)),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ],

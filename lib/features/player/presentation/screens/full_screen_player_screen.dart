@@ -52,6 +52,7 @@ import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/providers/video_quality_provider.dart';
@@ -6041,13 +6042,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required EdgeInsets safePadding,
     double extraBottomInset = 0.0,
   }) {
+    final relatedShelves = filterExplicitShelves(
+      playerState.relatedShelves,
+      hideExplicit: ref.watch(hideExplicitProvider),
+    );
     final Widget content;
     if (playerState.isLoadingRelated) {
       content = const Center(
         key: ValueKey('related_loading'),
         child: CircularProgressIndicator(),
       );
-    } else if (playerState.relatedShelves.isEmpty) {
+    } else if (relatedShelves.isEmpty) {
       content = Center(
         key: const ValueKey('related_empty'),
         child: Text(
@@ -6057,19 +6062,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else {
       content = ListView.builder(
-        key: ValueKey<String>(
-          'related_data_${playerState.relatedShelves.length}',
-        ),
+        key: ValueKey<String>('related_data_${relatedShelves.length}'),
         padding: EdgeInsets.only(
           bottom: math.max(24.0, safePadding.bottom + 12.0) + extraBottomInset,
         ),
-        itemCount: playerState.relatedShelves.length,
+        itemCount: relatedShelves.length,
         itemBuilder: (context, index) {
           return StaggeredFadeSlide(
             index: index.clamp(0, 5),
             beginOffset: const Offset(0, 0.04),
             child: YtmShelfSection(
-              shelf: playerState.relatedShelves[index],
+              shelf: relatedShelves[index],
               openPlayerOnPlay: false,
               onTrackPlayed: _closeDrawer,
               titleOverride: context.l10n.playerRelatedTracks,

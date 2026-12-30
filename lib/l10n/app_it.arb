@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Scarica solo tramite Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Si applica solo ai download intelligenti. I download manuali non sono limitati.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Download intelligenti: {count} brano in attesa di connessione Wi-Fi} many{Download intelligenti: {count} brani in attesa di connessione Wi-Fi} other{Download intelligenti: {count} brani in attesa di connessione Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Download intelligenti: {count} brano in attesa di connessione Internet} many{Download intelligenti: {count} brani in attesa di connessione Internet} other{Download intelligenti: {count} brani in attesa di connessione Internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Download intelligenti: {count} brano in attesa di connessione Internet} many{Download intelligenti: {count} brani in attesa di connessione Internet} other{Download intelligenti: {count} brani in attesa di connessione Internet}}",
+  "explicitBadgeLabel": "Esplicito"
 }
