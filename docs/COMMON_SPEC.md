@@ -283,7 +283,7 @@
 
 | 変更 | 同じ変更で直すもの |
 |---|---|
-| 再生中画面のボタン・列の寸法 | `PlayerArtworkLayout.wideMetrics` の見積もり（`actionBarHeight`、`titleHeight`、各間隔）、タイトル行の `rightButtonsWidth`、縦画面の `_MobileQueueGeometry`（`full_screen_player_screen.dart` 先頭、高さ 700 未満は `isCompactHeight`）、`test/app/ytm_app_shell_widget_test.dart` の寸法・横長テスト |
+| 再生中画面のボタン・列の寸法 | `PlayerArtworkLayout.wideMetrics` の見積もり（`actionBarHeight`、`titleHeight`、各間隔）、スマホ横画面（ワイドのうち横長・高さ 500 未満。TV とヒンジ端末は除く。`usesPhoneLandscape`）の 2 列は `phoneLandscapeMetrics`（開閉アニメの着地点 `computeExpandedArtworkRect` と共用）、同じ画面のシートはミニバー・タブ・ボタンを 1 段（`QueueMiniBar.height`）に置き歌詞は `LyricsView.compactText`、タイトル行の `rightButtonsWidth`、縦画面の `_MobileQueueGeometry`（`full_screen_player_screen.dart` 先頭、高さ 700 未満は `isCompactHeight`）、`test/app/ytm_app_shell_widget_test.dart` の寸法・横長テスト |
 | ボタン列の高さを 44 にした分 | 前後の間隔を同じ量だけ詰めて見た目の間隔を保つ（現行: 横長 `titleGap`／`actionGap` 通常 6・コンパクト 0、縦画面 8／4） |
 | 設定ヘッダーのボタン寸法 | `SheetHeaderBar._edgeInset`、`settings_account_integration_test.dart` で位置を比べる `expect` の値 |
 | 文字リンクの上に当たり判定を重ねる | テストは `tapOnText` で文字を押せなくなる。当たり判定（`Semantics(link)`）を押す形にする（例: `_tapArtistAlbumLink`） |

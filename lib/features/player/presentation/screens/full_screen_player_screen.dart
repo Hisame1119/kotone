@@ -1235,6 +1235,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required bool enableBlur,
     required bool showShadow,
     required Widget child,
+    EdgeInsets contentPadding = EdgeInsets.zero,
     bool showGlass = true,
   }) {
     const radius = BorderRadius.vertical(top: Radius.circular(26));
@@ -1263,7 +1264,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               ),
             ),
           ),
-        ClipRRect(borderRadius: radius, child: child),
+        ClipRRect(
+          borderRadius: radius,
+          child: Padding(padding: contentPadding, child: child),
+        ),
       ],
     );
   }
@@ -1596,6 +1600,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required EdgeInsets safePadding,
     required double extraBottomInset,
     required double v,
+    bool compactLyrics = false,
   }) {
     // PageView 再マウント時にタブと実ページがずれていたら同期する
     // （歌詞ページ位置のままキュー選択中になり透明化する経路の堅牢化）。
@@ -1647,6 +1652,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                     controlsBottomInset: 24.0 + safePadding.bottom,
                     extraBottomInset: extraBottomInset,
                     isViewportSettled: isViewportSettled,
+                    compactText: compactLyrics,
                   )
                 : const SizedBox.shrink(key: Key('lyrics_page_hidden')),
           _pageQueue => _buildQueueList(
@@ -2031,8 +2037,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   MediaQuery.displayFeaturesOf(context),
                   viewportSize,
                 );
+                final phoneLandscape =
+                    isWide &&
+                    PlayerArtworkLayout.usesPhoneLandscape(
+                      viewportSize: effectiveViewportSize,
+                      isTv: isTvMode,
+                      hinge: hinge,
+                    );
                 final drawerTravel = math.max(
-                  effectiveViewportSize.height - safePadding.top - 64.0,
+                  effectiveViewportSize.height -
+                      safePadding.top -
+                      (phoneLandscape ? 0.0 : 64.0),
                   240.0,
                 );
 
@@ -2114,6 +2129,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                               overlay: overlay,
                                               track: track,
                                               hinge: hinge,
+                                              phoneLandscape: phoneLandscape,
                                             ),
                                           ),
                                         )
@@ -2149,16 +2165,30 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 canRequestFocus: false,
                                 child: Opacity(
                                   opacity: overlayFade * layoutFade,
-                                  child: _buildQueueRelatedOverlay(
-                                    context,
-                                    viewportSize: effectiveViewportSize,
-                                    safePadding: safePadding,
-                                    drawerTravel: drawerTravel,
-                                    isWide: true,
-                                    overlay: overlay,
-                                    playerState: playerState,
-                                    settings: settings,
-                                    track: track,
+                                  // The header row needs the old width while
+                                  // the layout switch fades out.
+                                  child: ClipRect(
+                                    child: OverflowBox(
+                                      alignment: Alignment.topCenter,
+                                      minWidth: phoneLandscape
+                                          ? effectiveViewportSize.width
+                                          : null,
+                                      maxWidth: phoneLandscape
+                                          ? effectiveViewportSize.width
+                                          : null,
+                                      child: _buildQueueRelatedOverlay(
+                                        context,
+                                        viewportSize: effectiveViewportSize,
+                                        safePadding: safePadding,
+                                        drawerTravel: drawerTravel,
+                                        isWide: true,
+                                        phoneLandscape: phoneLandscape,
+                                        overlay: overlay,
+                                        playerState: playerState,
+                                        settings: settings,
+                                        track: track,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -2250,6 +2280,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required LyricsSettingsState settings,
     required PlayerOverlayController overlay,
     required YtmTrack track,
+    required bool phoneLandscape,
     Rect? hinge,
   }) {
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
@@ -2310,7 +2341,16 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
 
     // 下限 96dp のアートワークでも収まらないときだけ左ペインをスクロール可能にする
-    final leftPane = metrics.needsScroll
+    final leftPane = phoneLandscape
+        ? _buildPhoneLandscapePane(
+            context,
+            viewportSize: viewportSize,
+            safePadding: safePadding,
+            playerState: playerState,
+            overlay: overlay,
+            track: track,
+          )
+        : metrics.needsScroll
         ? SingleChildScrollView(
             key: const Key('wide_player_left_pane_scroll'),
             child: SizedBox(
@@ -2353,6 +2393,84 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             child: leftPane,
           ),
         ),
+      ],
+    );
+  }
+
+  /// Two-column player for short landscape screens: artwork at the start,
+  /// title and controls at the end.
+  Widget _buildPhoneLandscapePane(
+    BuildContext context, {
+    required Size viewportSize,
+    required EdgeInsets safePadding,
+    required PlayerQueueState playerState,
+    required PlayerOverlayController overlay,
+    required YtmTrack track,
+  }) {
+    final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
+    final metrics = PlayerArtworkLayout.phoneLandscapeMetrics(
+      viewportSize: viewportSize,
+      safePadding: safePadding,
+      showWebVolumeBar: showWebVolumeBar,
+      textScale: MediaQuery.textScalerOf(context).scale(22) / 22,
+    );
+    final gap = SizedBox(height: metrics.controlsGap);
+    final controls = Padding(
+      padding: EdgeInsets.symmetric(horizontal: metrics.controlsPadding),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildTrackTitleRow(context, playerState, track, centered: false),
+          gap,
+          _buildBottomActionBar(overlay),
+          gap,
+          _buildScrubBar(context, playerState),
+          gap,
+          _buildTransportControls(context, playerState, compact: true),
+          if (showWebVolumeBar) ...[
+            const SizedBox(height: 4),
+            _buildWebVolumeBar(context, playerState, keyPrefix: 'player'),
+          ],
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+    return Column(
+      children: [
+        _buildTopHeaderBar(context, playerState, overlay, track, isWide: true),
+        Expanded(
+          child: Row(
+            children: [
+              SizedBox(
+                width:
+                    metrics.artSize +
+                    PhoneLandscapeMetrics.artworkSidePadding * 2,
+                child: Center(
+                  child: _buildSwipeableArtworkCarousel(
+                    playerState: playerState,
+                    artSize: metrics.artSize,
+                    borderRadius: 18,
+                    isWide: true,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: metrics.needsScroll
+                        ? SingleChildScrollView(
+                            key: const Key('phone_landscape_controls_scroll'),
+                            child: controls,
+                          )
+                        : controls,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: safePadding.bottom),
       ],
     );
   }
@@ -5120,6 +5238,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double controlsBottomInset = 24.0,
     double extraBottomInset = 0.0,
     bool isViewportSettled = true,
+    bool compactText = false,
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
@@ -5273,6 +5392,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               controlsBottomInset: showTvUnisonBar ? 0.0 : controlsBottomInset,
               extraBottomInset: showTvUnisonBar ? 0.0 : extraBottomInset,
               isViewportSettled: isViewportSettled,
+              compactText: compactText,
               onSeekToMs: (ms) => unawaited(controller.seekToMs(ms)),
               onRetryFetch: () => unawaited(controller.retryCurrentLyrics()),
               unisonScore: voteState?.score,
@@ -5431,6 +5551,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required EdgeInsets safePadding,
     required double drawerTravel,
     required bool isWide,
+    required bool phoneLandscape,
     required PlayerOverlayController overlay,
     required PlayerQueueState playerState,
     required LyricsSettingsState settings,
@@ -5448,7 +5569,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         }
 
         final controller = ref.read(playerControllerProvider.notifier);
-        final fullTop = safePadding.top + QueueMiniBar.height;
+        // In phone landscape the mini player shares the sheet's header row.
+        final fullTop =
+            safePadding.top + (phoneLandscape ? 0.0 : QueueMiniBar.height);
         final sheetTop = lerpDouble(viewportSize.height, fullTop, v)!;
         final sheetOffsetY = sheetTop - fullTop;
         final extraBottomInset = sheetOffsetY.clamp(0.0, viewportSize.height);
@@ -5494,6 +5617,20 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               _endDrawerDrag(0.0, drawerTravel, isWide: true),
         );
 
+        final handle = Container(
+          width: 38,
+          height: 4,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.28),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        );
+        final headerActions = _buildDrawerHeaderActions(
+          context,
+          playerState,
+          settings,
+        );
+
         // 条件付きの子（ミニバー）の出入りで後続の要素が作り直されると、
         // ドラッグ中のシートのヘッダー GestureDetector が破棄されて
         // ジェスチャーが途切れる。キーで要素を固定する。
@@ -5510,7 +5647,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   ),
                 ),
               ),
-            if (fullMiniOpacity > 0.01)
+            if (!phoneLandscape && fullMiniOpacity > 0.01)
               Positioned(
                 key: const ValueKey('wide_drawer_full_mini'),
                 left: 0,
@@ -5538,6 +5675,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                   borderAlpha: 0.16,
                   enableBlur: v >= 0.48 && v < 0.95 && !_effectiveLowPower,
                   showShadow: true,
+                  contentPadding: phoneLandscape
+                      ? EdgeInsets.only(
+                          left: safePadding.left,
+                          right: safePadding.right,
+                        )
+                      : EdgeInsets.zero,
                   child: Column(
                     children: [
                       GestureDetector(
@@ -5556,41 +5699,67 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                         ),
                         onVerticalDragCancel: () =>
                             _endDrawerDrag(0.0, drawerTravel, isWide: true),
-                        child: SizedBox(
-                          height: 68,
-                          child: Column(
-                            children: [
-                              const SizedBox(height: 10),
-                              Container(
-                                width: 38,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.28),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      _buildDrawerTabs(),
-                                      const Spacer(),
-                                      ..._buildDrawerHeaderActions(
-                                        context,
-                                        playerState,
-                                        settings,
+                        child: phoneLandscape
+                            ? SizedBox(
+                                height: QueueMiniBar.height,
+                                child: Stack(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(child: fullMiniBar),
+                                        // Aligns with the mini player above its scrub strip.
+                                        Padding(
+                                          padding:
+                                              const EdgeInsetsDirectional.only(
+                                                end: 12,
+                                                bottom:
+                                                    QueueMiniBar.scrubHeight,
+                                              ),
+                                          child: Row(
+                                            children: [
+                                              _buildDrawerTabs(),
+                                              const SizedBox(width: 8),
+                                              ...headerActions,
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    PositionedDirectional(
+                                      start: 0,
+                                      end: 0,
+                                      top: 4,
+                                      child: IgnorePointer(
+                                        child: Center(child: handle),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : SizedBox(
+                                height: 68,
+                                child: Column(
+                                  children: [
+                                    const SizedBox(height: 10),
+                                    handle,
+                                    const SizedBox(height: 6),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            _buildDrawerTabs(),
+                                            const Spacer(),
+                                            ...headerActions,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
                       ),
                       Divider(
                         height: 1,
@@ -5606,6 +5775,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                           safePadding: safePadding,
                           extraBottomInset: extraBottomInset,
                           v: v,
+                          compactLyrics: phoneLandscape,
                         ),
                       ),
                     ],

@@ -227,6 +227,62 @@ class PlayerArtworkLayout {
     );
   }
 
+  /// Whether a wide layout uses the two-column phone landscape player.
+  ///
+  /// TV must be passed explicitly: its overscan padding can shrink a 540dp
+  /// screen below the height limit.
+  static bool usesPhoneLandscape({
+    required Size viewportSize,
+    required bool isTv,
+    Rect? hinge,
+  }) =>
+      !isTv &&
+      hinge == null &&
+      viewportSize.width > viewportSize.height &&
+      viewportSize.height < 500;
+
+  /// Two-column metrics shared by the player screen and the artwork flight.
+  static PhoneLandscapeMetrics phoneLandscapeMetrics({
+    required Size viewportSize,
+    required EdgeInsets safePadding,
+    bool showWebVolumeBar = false,
+    double textScale = 1.0,
+  }) {
+    const sidePadding = PhoneLandscapeMetrics.artworkSidePadding;
+    // Fixed width of the compact transport row plus 16 on each side.
+    const minControlsWidth = 250.0 + 16.0 * 2;
+    final width = math.max(0.0, viewportSize.width - safePadding.horizontal);
+    final paneHeight = math.max(
+      0.0,
+      viewportSize.height - safePadding.vertical - artworkHeaderHeight,
+    );
+    final artSize = math.max(
+      96.0,
+      math.min(
+        paneHeight - 8.0,
+        math.min(width * 0.42, width - sidePadding * 2 - minControlsWidth),
+      ),
+    );
+    final controlsWidth = math.max(0.0, width - artSize - sidePadding * 2);
+    // Title and time labels grow with the text scale; the rest is fixed.
+    final controlsHeight =
+        math.max(54.0, 49.0 * textScale + 5.0) +
+        kMinTapTarget +
+        28.0 +
+        16.0 * math.max(1.0, textScale) +
+        58.0 +
+        (showWebVolumeBar ? 4.0 + 28.0 : 0.0) +
+        4.0;
+    final spare = paneHeight - controlsHeight;
+    return PhoneLandscapeMetrics(
+      artSize: artSize,
+      paneHeight: paneHeight,
+      controlsPadding: controlsWidth < 298.0 ? 16.0 : 24.0,
+      controlsGap: (spare / 5).clamp(0.0, 12.0),
+      needsScroll: spare < 0,
+    );
+  }
+
   static double computeExpandedArtworkSize(
     Size viewportSize, {
     required bool isWide,
@@ -258,6 +314,7 @@ class PlayerArtworkLayout {
     bool forceLandscape = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
+    TextDirection textDirection = TextDirection.ltr,
   }) {
     final resolvedLayout =
         layoutClass ??
@@ -284,6 +341,28 @@ class PlayerArtworkLayout {
         safePadding.top + artworkHeaderHeight + topGap,
         artSize,
         artSize,
+      );
+    }
+
+    if (usesPhoneLandscape(
+      viewportSize: viewportSize,
+      isTv: forceLandscape,
+      hinge: hinge,
+    )) {
+      final phone = phoneLandscapeMetrics(
+        viewportSize: viewportSize,
+        safePadding: safePadding,
+      );
+      const side = PhoneLandscapeMetrics.artworkSidePadding;
+      return Rect.fromLTWH(
+        textDirection == TextDirection.rtl
+            ? viewportSize.width - safePadding.right - side - phone.artSize
+            : safePadding.left + side,
+        safePadding.top +
+            artworkHeaderHeight +
+            (phone.paneHeight - phone.artSize) / 2,
+        phone.artSize,
+        phone.artSize,
       );
     }
 
@@ -332,6 +411,29 @@ class PlayerArtworkLayout {
       miniArtworkSize,
     );
   }
+}
+
+/// Sizes of the two-column phone landscape player, below the header.
+class PhoneLandscapeMetrics {
+  const PhoneLandscapeMetrics({
+    required this.artSize,
+    required this.paneHeight,
+    required this.controlsPadding,
+    required this.controlsGap,
+    required this.needsScroll,
+  });
+
+  static const double artworkSidePadding = 24.0;
+
+  final double artSize;
+
+  /// Height between the header and the bottom safe area.
+  final double paneHeight;
+  final double controlsPadding;
+  final double controlsGap;
+
+  /// The controls column does not fit [paneHeight].
+  final bool needsScroll;
 }
 
 /// ワイド左ペインの寸法。アートワーク以外の部品の高さ合計を含み、
