@@ -28,6 +28,7 @@
   - `MinTapTarget`: 見た目の子をそのまま中央に置き、外側 44 でタップを受ける。`semanticLabel` を渡すと読み上げを外側にまとめ、内側の読み上げは除外する。
 - **見た目は変えず、タップ領域だけ広げる。** 背景のあるボタン（ピル・円）は、見た目の部品を `IgnorePointer` で下に敷き、44 のボタンを重ねる（例: `full_screen_player_screen.dart` の `_BottomActionIcon` はピル 46×36＋タップ 46×44、`sheet_route.dart` の `SheetCircleButton` は円 34＋タップ 44）。
 - 40・34・36 などの固定寸法でタップ領域を書かない。`MaterialTapTargetSize.shrinkWrap` を使う場合は `minimumSize` を `kMinTapTarget` にする。
+- `IconButton` の実際のタップ領域は `constraints` だけでは決まらない。Android・iOS では既定の余白で 48 まで広がるが、Windows・パソコンのブラウザでは広がらない。また、親の高さが 44 未満だと、どの環境でもその高さに抑えられる。`constraints` を `kMinTapTargetConstraints` にし、親にも 44 以上の高さを持たせる（例: `search_screen.dart` の `_SearchFieldPill` は枠 42＋列 44）。確認は `test/app/small_tap_targets_test.dart` のように Android・iOS・Windows で行う。
 - 隣接ボタンはタップ領域を重ねない。誤操作の影響が大きい対（歌詞ヘッダーの高評価・低評価）は中心間距離 44 以上で隣接させる。
 - 文字列の一部がリンクの行（`TextSpan` の一部を押す）は、行の高さを変えずに当たり判定を重ねる。再生中画面のアーティスト・アルバム行は `lib/features/player/presentation/widgets/track_artist_album_line.dart`:
   - 断片は `buildTrackArtistAlbumSegments` で 1 か所から作り、表示 `TrackArtistAlbumLine` と当たり判定 `TrackArtistAlbumHitLayer` で共有する。
