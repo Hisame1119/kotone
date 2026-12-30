@@ -734,12 +734,59 @@ pub(super) fn clear_tab_transition(ctx: &egui::Context) {
     });
 }
 
+/// Whether the Compact queue/lyrics/related sheet is closed, open, or mid-drag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum CompactSheetState {
+    #[default]
+    Closed,
+    Open,
+    Dragging,
+}
+
+fn compact_sheet_state_from(
+    np_open: bool,
+    compact_shown: bool,
+    compact_dest: bool,
+    dragging: bool,
+    close_pending: bool,
+    open_full_pending: bool,
+    target: f32,
+) -> CompactSheetState {
+    if !np_open || !compact_shown || !compact_dest {
+        return CompactSheetState::Closed;
+    }
+    if dragging {
+        return CompactSheetState::Dragging;
+    }
+    if close_pending {
+        return CompactSheetState::Closed;
+    }
+    if open_full_pending || target > 0.01 {
+        return CompactSheetState::Open;
+    }
+    CompactSheetState::Closed
+}
+
+pub(super) fn compact_sheet_state(app: &App, ctx: &egui::Context) -> CompactSheetState {
+    let spring = ctx.data(|d| d.get_temp::<SheetSpring>(sheet_spring_id())).unwrap_or_default();
+    compact_sheet_state_from(
+        app.np_open,
+        app.compact_shown(),
+        app.compact_dest(),
+        spring.dragging,
+        app.compact_sheet_close_pending,
+        app.compact_sheet_open_full_pending,
+        spring.target,
+    )
+}
+
 /// Close the Compact sheet to Peek. Closing from lyrics is an explicit
 /// lyrics OFF (synced, #24); from any other tab the PC tab is kept. The
 /// tab being closed from is remembered for drawing until Peek, so the
 /// content does not swap to the queue mid-close.
-fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
+pub(super) fn close_compact_sheet(app: &mut App, ctx: &egui::Context) {
     app.compact_queue_reset.clear();
+    app.compact_sheet_open_full_pending = false;
     clear_tab_transition(ctx);
     if matches!(app.compact_closing_tab, Some(tab) if tab != NpTab::Lyrics) && app.compact_np_tab == NpTab::Lyrics {
         // Already closing the displayed tab toward Peek after a PC-side
@@ -8113,6 +8160,82 @@ mod tests {
         assert!(super::tab_repress_closes(NpTab::Related, NpTab::Related));
         assert!(!super::tab_repress_closes(NpTab::UpNext, NpTab::Related));
         assert!(!super::tab_repress_closes(NpTab::Art, NpTab::Art));
+    }
+
+    #[test]
+    fn compact_sheet_state_respects_display_drag_pending_and_target() {
+        use super::{CompactSheetState, compact_sheet_state_from};
+        // Outside Compact Now Playing (or mid-transition), always Closed so wide
+        // Escape never touches a hidden sheet or toggles lyrics off.
+        assert_eq!(compact_sheet_state_from(false, true, true, true, false, true, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, false, true, true, false, true, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, false, true, false, true, 1.0), CompactSheetState::Closed);
+        // Active drag wins over pending flags and target.
+        assert_eq!(compact_sheet_state_from(true, true, true, true, true, false, 0.0), CompactSheetState::Dragging);
+        assert_eq!(compact_sheet_state_from(true, true, true, true, false, false, 0.5), CompactSheetState::Dragging);
+        // Pending close counts as Closed; pending full-open counts as Open.
+        assert_eq!(compact_sheet_state_from(true, true, true, false, true, false, 1.0), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, true, 0.0), CompactSheetState::Open);
+        // Otherwise decided strictly by `target > 0.01`, ignoring in-flight `v`.
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.5), CompactSheetState::Open);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 1.0), CompactSheetState::Open);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.01), CompactSheetState::Closed);
+        assert_eq!(compact_sheet_state_from(true, true, true, false, false, false, 0.0), CompactSheetState::Closed);
+    }
+
+    #[test]
+    fn consumed_escape_still_cancels_active_sheet_drag() {
+        use super::{SheetDragFollow, SheetDragWidget, SheetDragged, sheet_drag_follow, sheet_stage_widgets};
+        use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, Sense, pos2, vec2};
+        let ctx = egui::Context::default();
+        let handle_id = egui::Id::unique("cmp-drw-sheet").with("sh-handle");
+        let handle_r = Rect::from_min_size(pos2(0.0, 200.0), vec2(360.0, 40.0));
+        let mut time = 0.0;
+        let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut run = |events: Vec<Event>, consume_first: bool| -> (Option<egui::Id>, bool) {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(360.0, 640.0))),
+                time: Some(time),
+                predicted_dt: 1.0 / 60.0,
+                events,
+                ..Default::default()
+            };
+            time += 1.0 / 60.0;
+            let mut dragged = None;
+            let mut saw_esc = false;
+            let mut out = ctx.run_ui(raw, |ui| {
+                if consume_first {
+                    super::super::actions::consume_escape(ui.ctx());
+                }
+                let _ = ui.interact(handle_r, handle_id, Sense::click_and_drag());
+                dragged = ui.ctx().dragged_id();
+                saw_esc = ui.input(|i| i.key_pressed(Key::Escape));
+            });
+            out.textures_delta.clear();
+            (dragged, saw_esc)
+        };
+        // Start a real drag on the sheet handle.
+        run(vec![], false);
+        run(vec![Event::PointerMoved(pos2(180.0, 220.0)), press(pos2(180.0, 220.0), true)], false);
+        let (dragged, _) = run(vec![Event::PointerMoved(pos2(180.0, 260.0))], false);
+        assert_eq!(dragged, Some(handle_id), "drag must be active before Escape");
+
+        // Press Escape while the pointer is still down; `shortcuts` consumes it
+        // before `nowplaying` runs. egui has already cleared `dragged_id` at
+        // frame start, so `sheet_drag_follow` still cancels the drag.
+        let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let (dragged_after, saw_esc_after) = run(vec![esc], true);
+        assert!(!saw_esc_after, "Escape must be consumed");
+        assert_eq!(dragged_after, None, "egui must have cleared dragged_id before shortcuts ran");
+        let classified = match dragged_after {
+            None => SheetDragged::None,
+            Some(id) if id == handle_id => SheetDragged::Sheet(SheetDragWidget::SheetHandle),
+            Some(_) => SheetDragged::Other,
+        };
+        assert_eq!(
+            sheet_drag_follow(classified, sheet_stage_widgets(true, false, false), saw_esc_after),
+            SheetDragFollow::Cancelled
+        );
     }
 
     #[test]

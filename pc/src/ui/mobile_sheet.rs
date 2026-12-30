@@ -78,6 +78,22 @@ impl MobileSheet {
         }
     }
 
+    /// The parent sheet a sub-page returns to, or `None` for a top-level sheet.
+    pub(super) fn parent(&self) -> Option<Self> {
+        match self {
+            MobileSheet::LyricSource { track } | MobileSheet::LyricsSettings { track } => {
+                Some(MobileSheet::NowPlayingOptions { track: track.clone() })
+            }
+            MobileSheet::Song { .. }
+            | MobileSheet::Collection { .. }
+            | MobileSheet::Artist { .. }
+            | MobileSheet::Account
+            | MobileSheet::NowPlayingOptions { .. }
+            | MobileSheet::Tile { .. }
+            | MobileSheet::Shelf { .. } => None,
+        }
+    }
+
     /// A shelf heading's sheet, from its shown title and its raw title.
     pub fn shelf(title: String, raw_title: String) -> Self {
         MobileSheet::Shelf { title, raw_title }
@@ -399,10 +415,6 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
         return;
     };
 
-    if open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.mobile_sheet = None;
-    }
-
     let mut close_now = false;
     let now = ctx.input(|i| i.time);
     let return_secs = theme::secs(SHEET_DRAG_RETURN_SECS);
@@ -568,6 +580,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                 (closed, toggled_like)
             };
 
+            let parent = sheet.parent();
             match sheet {
                 MobileSheet::Song { track, album, liked, remove, remove_history, queued } => {
                     use super::menu_model::{Ctx, Id, Kind, Surface, build};
@@ -966,7 +979,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
+                        app.mobile_sheet = parent.clone();
                     }
                     body.add_space(6.0);
                     let mut pick = None;
@@ -995,7 +1008,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
+                        app.mobile_sheet = parent.clone();
                     }
                     body.add_space(6.0);
                     egui::ScrollArea::vertical().id_salt("ms-lyric-settings").auto_shrink(false).show(&mut body, |ui| {
@@ -1048,6 +1061,50 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sub_sheets_return_to_now_playing_options_and_top_level_sheets_have_no_parent() {
+        let track = Track { id: "vid1".into(), title: "Song".into(), ..Track::default() };
+        for sub in [
+            MobileSheet::LyricSource { track: track.clone() },
+            MobileSheet::LyricsSettings { track: track.clone() },
+        ] {
+            match sub.parent() {
+                Some(MobileSheet::NowPlayingOptions { track: parent_track }) => assert_eq!(parent_track.id, "vid1"),
+                _ => panic!("expected NowPlayingOptions parent for {}", sub.variant_name()),
+            }
+        }
+        for top in [
+            MobileSheet::Song { track: track.clone(), album: None, liked: false, remove: None, remove_history: false, queued: None },
+            MobileSheet::Collection {
+                id: "PL1".into(),
+                title: "P".into(),
+                subtitle: String::new(),
+                thumbs: vec![],
+                is_album: false,
+                owned: false,
+                editable: false,
+                saved: false,
+            },
+            MobileSheet::Artist { id: "UC1".into(), name: "A".into(), thumbs: vec![] },
+            MobileSheet::Account,
+            MobileSheet::NowPlayingOptions { track },
+            MobileSheet::Tile {
+                card: crate::model::Card {
+                    title: "T".into(),
+                    subtitle: String::new(),
+                    thumbs: vec![],
+                    target: Target::Playlist("PL1".into()),
+                    round: false,
+                    links: vec![],
+                    album: None,
+                },
+            },
+            MobileSheet::shelf("Home".into(), "Home".into()),
+        ] {
+            assert!(top.parent().is_none(), "top-level sheet {} must have no parent", top.variant_name());
+        }
+    }
 
     #[test]
     fn shelf_sheet_carries_full_title_and_raw_hide_key_separately() {
