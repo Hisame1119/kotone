@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -156,7 +157,7 @@ class YtmShelfSection extends ConsumerWidget {
           )
         else
           SizedBox(
-            height: 142.0 + MediaQuery.textScalerOf(context).scale(48.0),
+            height: _carouselShelfHeight(context),
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
@@ -185,6 +186,36 @@ class YtmShelfSection extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Computes the horizontal carousel height from the actual card title and
+/// subtitle text styles so non-linear text scalers (e.g. Android 14+) and
+/// downscaling fit without vertical overflow.
+double _carouselShelfHeight(BuildContext context) {
+  final textTheme = Theme.of(context).textTheme;
+  final scaler = MediaQuery.textScalerOf(context);
+  final titleStyle = textTheme.bodyMedium;
+  final subtitleStyle = textTheme.bodySmall;
+
+  final titleFontSize = titleStyle?.fontSize ?? 14.0;
+  final titleLineHeight = titleStyle?.height ?? 1.43;
+  final subtitleFontSize = subtitleStyle?.fontSize ?? 12.0;
+  final subtitleLineHeight = subtitleStyle?.height ?? 1.33;
+
+  // Keep floors for the fixed-size chevron icon (18) in the title row and
+  // the explicit badge (12) in the subtitle row when text is scaled down.
+  final titleRowHeight = math.max(
+    scaler.scale(titleFontSize) * titleLineHeight,
+    18.0,
+  );
+  final subtitleRowHeight = math.max(
+    scaler.scale(subtitleFontSize) * subtitleLineHeight,
+    12.0,
+  );
+
+  // Fixed parts: vertical card padding (8) + artwork (134) + gaps (8 + 2) +
+  // rounding slack (2) = 154.
+  return (154.0 + titleRowHeight + subtitleRowHeight).ceilToDouble();
 }
 
 /// 棚・グリッドで使うカード（曲・アルバム・プレイリスト・アーティスト）。
