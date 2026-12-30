@@ -29,6 +29,7 @@ backend-rating = Nummerbeoordeling
 backend-channel-switch = Kanaalwissel
 backend-move-playlist = Verplaatsen in afspeellijst
 backend-remove-failed = Verwijderen uit de afspeellijst mislukt: { $error }
+backend-remove-history-failed = Verwijderen uit de geschiedenis mislukt: { $error }
 backend-delete-playlist-failed = Afspeellijst verwijderen mislukt: { $error }
 backend-delete-upload-failed = ‘{ $title }’ verwijderen mislukt: { $error }
 backend-channel-wait-likes = Wacht tot de likes die bezig zijn klaar zijn

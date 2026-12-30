@@ -39,6 +39,7 @@ ui-add-queue = إضافة إلى قائمة الانتظار
 ui-remove-queue = إزالة من قائمة الانتظار
 ui-add-playlist = إضافة إلى قائمة التشغيل
 ui-remove-playlist = إزالة من قائمة التشغيل
+ui-remove-history = إزالة من السجل
 ui-save-library = حفظ في المكتبة
 ui-remove-library = إزالة من المكتبة
 ui-like = إعجاب

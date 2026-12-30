@@ -29,6 +29,7 @@ backend-rating = Оцінка треку
 backend-channel-switch = Зміна каналу
 backend-move-playlist = Переміщення у списку
 backend-remove-failed = Не вдалося прибрати зі списку відтворення: { $error }
+backend-remove-history-failed = Не вдалося вилучити з історії: { $error }
 backend-delete-playlist-failed = Не вдалося видалити список відтворення: { $error }
 backend-delete-upload-failed = Не вдалося видалити «{ $title }»: { $error }
 backend-channel-wait-likes = Зачекайте, поки закінчаться вподобайки, які зараз надсилаються

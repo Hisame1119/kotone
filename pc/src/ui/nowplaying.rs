@@ -1306,7 +1306,11 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // that structure is the source, takes no input; heading back to PC it
     // is called with fade 0 through the Compact source phase so its
     // reveal state is ready to fade in from the switch point.
-    if (!shown_compact || app.tier_transitioning()) && video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 && st_phase == NpTransPhase::Open {
+    // Kept up by the setting, the page's own bar is there instead (#379).
+    if app.bar_pinned_in_np() {
+        let bar = if compact_tier { (0.0f32, Rect::NOTHING) } else { (1.0, super::shell::floating_bar_rect(app, ctx, super::shell::floating_bar_slot(look, screen))) };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), bar));
+    } else if (!shown_compact || app.tier_transitioning()) && video_only.is_none() && look.now_playing.integrated_controls && eff_t >= 0.92 && st_phase == NpTransPhase::Open {
         let tier_fade = if shown_compact { 0.0 } else { tier_alpha };
         let (mb_a, mb_rect) = super::shell::np_mini_bar(app, ctx, screen, now, eff_t, tier_fade, !tier_source);
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("np-hover-mini-rect"), (mb_a, mb_rect)));
@@ -2009,18 +2013,14 @@ impl NpIdleState {
         if inp.force_idle {
             // Held idle (#34): pointer activity never wakes it, and a
             // blind click outside the artwork is consumed. Counting
-            // restarts from the release edge below.
+            // restarts from the release edge below. There at once, not
+            // faded to: the controls it hides must never flash (#379).
             self.was_force_idle = true;
             self.idle = true;
             self.last_active = inp.now;
+            self.idle_t = 1.0;
             let consume = inp.pointer_pressed && !inp.pointer_on_art;
-            if inp.anim_off {
-                self.idle_t = 1.0;
-            } else {
-                self.idle_t = (self.idle_t + dt / IDLE_FADE_OUT_SECS).min(1.0);
-            }
-            let repaint_ms = (self.idle_t < 1.0).then_some(16);
-            return IdleStep { idle_t: self.idle_t, consume_wake_click: consume, repaint_ms };
+            return IdleStep { idle_t: 1.0, consume_wake_click: consume, repaint_ms: None };
         }
         if self.was_force_idle {
             // Lock released (#34): wake first and count the idle time
@@ -2722,7 +2722,9 @@ fn integrated_body(
     // holds its idle look; exceptions (tabs, ..., close, votes,
     // fullscreen, artwork) stay usable below.
     let idle_lock = app.keep_mini_in_np && !app.window_hidden;
-    let idle_step = if !hero_active && (look.now_playing.integrated_idle_secs > 0.0 || idle_lock) {
+    // It holds while the artwork flies as well, or the controls would
+    // show for as long as Now playing takes to open and close (#379).
+    let idle_step = if idle_lock || (!hero_active && look.now_playing.integrated_idle_secs > 0.0) {
         update_idle_state(
             ui.ctx(),
             now,
@@ -7663,7 +7665,10 @@ mod tests {
             force_idle: true,
         };
         let mut t = 0.0;
+        // From the very first frame, so the controls never flash (#379).
         let mut step = s.step(base(t));
+        assert_eq!(step.idle_t, 1.0);
+        assert!(step.repaint_ms.is_none());
         for _ in 0..40 {
             t += 0.02;
             step = s.step(base(t));
