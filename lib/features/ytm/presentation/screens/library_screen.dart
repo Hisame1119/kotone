@@ -27,6 +27,7 @@ import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/audio_quality_provider.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
@@ -35,6 +36,7 @@ import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/downloaded_mark.dart';
+import '../widgets/explicit_badge.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/library_collection_row.dart';
 import '../widgets/ytm_artwork.dart';
@@ -410,16 +412,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     final isDownloadsOnly =
         !isWebRuntime && _filter == _LibraryFilter.downloads;
+    final hideExplicit = ref.watch(hideExplicitProvider);
     final sortedDownloads = _applySortAndPins(
       downloadedTracks,
       pinnedKeys,
       applyLocalSort: true,
     );
-    final sortedRemoteItems = _applySortAndPins(
-      remoteItems,
-      pinnedKeys,
-      applyLocalSort: serverSortOptions.isEmpty,
+    final sortedRemoteItems = filterExplicitTracks(
+      _applySortAndPins(
+        remoteItems,
+        pinnedKeys,
+        applyLocalSort: serverSortOptions.isEmpty,
+      ),
+      hideExplicit: hideExplicit,
     );
+    final remotePlayableQueue = [
+      for (final t in sortedRemoteItems)
+        if (t.isPlayable) t,
+    ];
 
     final l10n = context.l10n;
     final isTvMode = ref.watch(isTvModeProvider);
@@ -513,14 +523,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       if (!authState.isSignedIn)
                         _buildEmptyNotice(context, l10n.librarySignInNotice)
                       else if ((_loadingRemotePage || accountLibraryLoading) &&
-                          sortedRemoteItems.isEmpty)
+                          remoteItems.isEmpty)
                         const Padding(
                           key: ValueKey('library_account_loading'),
                           padding: EdgeInsets.symmetric(vertical: 28),
                           child: Center(child: CircularProgressIndicator()),
                         )
-                      else if (sortedRemoteItems.isEmpty &&
-                          effectiveError != null)
+                      else if (remoteItems.isEmpty && effectiveError != null)
                         AppErrorState(
                           key: const ValueKey('library_account_error'),
                           icon: Icons.cloud_off_rounded,
@@ -542,20 +551,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       else if (_isGridView)
                         _LibraryArtworkGrid(
                           tracks: sortedRemoteItems,
-                          queueContext: [
-                            for (final t in sortedRemoteItems)
-                              if (t.isPlayable) t,
-                          ],
+                          queueContext: remotePlayableQueue,
                           pinnedKeys: pinnedKeys,
                         )
                       else
                         for (final item in sortedRemoteItems)
                           _LibraryItemRow(
                             item: item,
-                            queueContext: [
-                              for (final t in sortedRemoteItems)
-                                if (t.isPlayable) t,
-                            ],
+                            queueContext: remotePlayableQueue,
                             isPinned: pinnedKeys.contains(
                               quickAccessTrackKey(item),
                             ),
@@ -1487,8 +1490,12 @@ class LibraryHistoryScreen extends ConsumerWidget {
   );
 
   Widget _buildPage(BuildContext context, WidgetRef ref) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
     final playerState = ref.watch(playerControllerProvider);
-    final recentTracks = playerState.recentTracks;
+    final recentTracks = filterExplicitTracks(
+      playerState.recentTracks,
+      hideExplicit: hideExplicit,
+    );
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
@@ -1697,6 +1704,7 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
         (s) => s.offlineTrackImageUrlFor(track.videoId),
       ),
     );
+    final showExplicit = track.isExplicit && track.isPlayable;
     return LibraryGridCard(
       artworkKey: _artworkKey,
       artwork: YtmArtwork(
@@ -1713,6 +1721,12 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
       ),
       title: track.title,
       subtitle: subtitle,
+      leadingMark: showExplicit
+          ? ExplicitBadge(
+              size: 12,
+              backgroundColor: context.kotoneTheme.fg(0.62),
+            )
+          : null,
       isPinned: widget.isPinned,
       onTap: _onTap,
       onLongPressAt: _openMenu,

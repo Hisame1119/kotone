@@ -925,5 +925,6 @@
   "settingsSmartDownloadsWifiOnlySubtitle": "S’applique uniquement aux téléchargements intelligents. Les téléchargements manuels ne sont pas limités.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Téléchargements intelligents : {count} chanson en attente de Wi-Fi} many{Téléchargements intelligents : {count} chansons en attente de Wi-Fi} other{Téléchargements intelligents : {count} chansons en attente de Wi-Fi}}",
   "downloadsQueueSmartWaitingOffline": "{count, plural, one{Téléchargements intelligents : {count} chanson en attente d’une connexion Internet} many{Téléchargements intelligents : {count} chansons en attente d’une connexion Internet} other{Téléchargements intelligents : {count} chansons en attente d’une connexion Internet}}",
+  "explicitBadgeLabel": "Explicite",
   "searchLoadMore": "Charger plus"
 }

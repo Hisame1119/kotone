@@ -925,5 +925,6 @@
   "settingsSmartDownloadsWifiOnlySubtitle": "Applies to smart downloads only. Manual downloads are not restricted.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Smart downloads: {count} song waiting for Wi-Fi} other{Smart downloads: {count} songs waiting for Wi-Fi}}",
   "downloadsQueueSmartWaitingOffline": "{count, plural, one{Smart downloads: {count} song waiting for an internet connection} other{Smart downloads: {count} songs waiting for an internet connection}}",
+  "explicitBadgeLabel": "Explicit",
   "searchLoadMore": "Load more"
 }
