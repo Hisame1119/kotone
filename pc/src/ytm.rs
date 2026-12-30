@@ -2043,17 +2043,105 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// Recently played, newest first, each song once.
-pub async fn history(api: &Api) -> anyhow::Result<Vec<Track>> {
-    let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D" })).await?;
+/// Watch history parsed from `FEmusic_history`: unique songs in newest-first order and
+/// the `REMOVE_FROM_HISTORY` feedback tokens for songs YouTube Music allows removing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryList {
+    pub tracks: Vec<Track>,
+    pub remove_tokens: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// YouTube Music account or channel changed before a history removal could be sent.
+#[derive(Debug)]
+pub struct HistoryAccountChanged;
+
+impl std::fmt::Display for HistoryAccountChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Account changed before removing from history")
+    }
+}
+
+impl std::error::Error for HistoryAccountChanged {}
+
+/// Extract a history row's `REMOVE_FROM_HISTORY` feedback token, if present and non-empty.
+fn parse_history_removal_token(menu: &Value) -> Option<String> {
+    arr(&menu["menuRenderer"]["items"]).iter().find_map(|item| {
+        let entry = &item["menuServiceItemRenderer"];
+        if entry["icon"]["iconType"].as_str() != Some("REMOVE_FROM_HISTORY") {
+            return None;
+        }
+        let token = entry["serviceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()?.trim();
+        (!token.is_empty()).then(|| token.to_owned())
+    })
+}
+
+/// Parse `FEmusic_history`: unique songs newest-first, collecting removal tokens for every
+/// occurrence of a song. A song is removable only when every row of it carries a token.
+fn parse_history(v: &Value) -> HistoryList {
     let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
-    let mut seen = std::collections::HashSet::new();
-    Ok(arr(sections)
-        .iter()
-        .flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]))
-        .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
-        .filter(|t| seen.insert(t.id.clone()))
-        .collect())
+    let mut tracks = Vec::new();
+    let mut seen = HashSet::new();
+    // video_id -> (total rows seen, non-empty removal tokens collected)
+    let mut by_id: std::collections::HashMap<String, (usize, Vec<String>)> = std::collections::HashMap::new();
+    for item in arr(sections).iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"])) {
+        let row = &item["musicResponsiveListItemRenderer"];
+        let Some(track) = list_item(row) else { continue };
+        let entry = by_id.entry(track.id.clone()).or_default();
+        entry.0 += 1;
+        if let Some(token) = parse_history_removal_token(&row["menu"]) {
+            entry.1.push(token);
+        }
+        if seen.insert(track.id.clone()) {
+            tracks.push(track);
+        }
+    }
+    let remove_tokens = by_id
+        .into_iter()
+        .filter_map(|(id, (rows, tokens))| (rows > 0 && tokens.len() == rows).then_some((id, tokens)))
+        .collect();
+    HistoryList { tracks, remove_tokens }
+}
+
+/// Verify that `feedbackResponses` confirmed all `expected` feedback tokens.
+fn ensure_feedback_processed(v: &Value, expected: usize) -> anyhow::Result<()> {
+    let responses = v["feedbackResponses"]
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("YouTube Music didn't confirm the removal"))?;
+    anyhow::ensure!(
+        responses.len() >= expected && responses.iter().take(expected).all(|r| r["isProcessed"] == true),
+        "YouTube Music didn't remove it"
+    );
+    Ok(())
+}
+
+/// Remove a song from the account's watch history using all collected `REMOVE_FROM_HISTORY`
+/// tokens, pinned to the account session at `epoch`.
+pub async fn remove_from_history(api: &Api, tokens: &[String], epoch: u64) -> anyhow::Result<()> {
+    remove_from_history_sending(api, tokens, epoch, |session, payload| async move {
+        api.call_with("feedback", json!({ "feedbackTokens": payload }), Some(&session)).await
+    })
+    .await
+}
+
+async fn remove_from_history_sending<F, Fut>(api: &Api, tokens: &[String], epoch: u64, send: F) -> anyhow::Result<()>
+where
+    F: FnOnce(std::sync::Arc<Session>, Vec<String>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Value>>,
+{
+    let cleaned: Vec<String> = tokens.iter().map(|t| t.trim().to_owned()).collect();
+    anyhow::ensure!(!cleaned.is_empty() && cleaned.iter().all(|t| !t.is_empty()), "Missing history removal token");
+    let session = match api.account_at(epoch) {
+        Ok(Some(session)) => session,
+        Ok(None) | Err(_) => return Err(HistoryAccountChanged.into()),
+    };
+    let v = send(session, cleaned.clone()).await?;
+    ensure_feedback_processed(&v, cleaned.len())
+}
+
+/// Recently played, newest first, each song once.
+pub async fn history(api: &Api) -> anyhow::Result<HistoryList> {
+    let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D" })).await?;
+    Ok(parse_history(&v))
 }
 
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).
@@ -6551,6 +6639,150 @@ mod pin_revise_tests {
         let session = toggle_scoped(now, async { pin_send_session(&api, epoch) }).await.unwrap();
         assert!(std::sync::Arc::ptr_eq(&session, &api.account().unwrap()));
         api.sign_out();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn history_row(id: &str, title: &str, menu_items: Vec<Value>) -> Value {
+        json!({
+            "musicResponsiveListItemRenderer": {
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": title}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                ],
+                "playlistItemData": {"videoId": id},
+                "menu": {"menuRenderer": {"items": menu_items}}
+            }
+        })
+    }
+
+    fn remove_history_menu_item(token: &str) -> Value {
+        json!({
+            "menuServiceItemRenderer": {
+                "icon": {"iconType": "REMOVE_FROM_HISTORY"},
+                "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": token}}
+            }
+        })
+    }
+
+    fn history_response(sections: Vec<Vec<Value>>) -> Value {
+        json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": sections.into_iter().map(|rows| json!({
+                                        "musicShelfRenderer": {"contents": rows}
+                                    })).collect::<Vec<_>>()
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn parse_history_extracts_tokens_and_rejects_missing_or_partial_tokens() {
+        let v = history_response(vec![
+            vec![
+                history_row("v1", "Song 1", vec![remove_history_menu_item(" tok1 ")]),
+                history_row("v2", "Song 2", vec![]),
+                history_row("v3", "Song 3", vec![remove_history_menu_item("   ")]),
+                history_row("v4", "Song 4", vec![remove_history_menu_item("tok4a")]),
+            ],
+            vec![
+                history_row("v1", "Song 1", vec![remove_history_menu_item("tok1b")]),
+                history_row("v4", "Song 4", vec![]),
+            ],
+        ]);
+        let parsed = parse_history(&v);
+        let ids: Vec<&str> = parsed.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["v1", "v2", "v3", "v4"]);
+        assert_eq!(parsed.remove_tokens.get("v1"), Some(&vec!["tok1".to_owned(), "tok1b".to_owned()]));
+        assert!(!parsed.remove_tokens.contains_key("v2"), "no REMOVE_FROM_HISTORY menu entry");
+        assert!(!parsed.remove_tokens.contains_key("v3"), "blank token is not removable");
+        assert!(!parsed.remove_tokens.contains_key("v4"), "partial missing token across duplicate rows is not removable");
+    }
+
+    #[tokio::test]
+    async fn remove_from_history_handles_success_failure_missing_token_and_epoch() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-history-rm-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        let epoch = api.epoch();
+        let pinned_session = api.account().unwrap();
+
+        // Missing or blank tokens fail before sending.
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for bad in [Vec::new(), vec!["".to_owned()], vec!["t1".to_owned(), "   ".to_owned()]] {
+            let c = called.clone();
+            let err = remove_from_history_sending(&api, &bad, epoch, move |_, _| {
+                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+            })
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("Missing"), "{err:#}");
+        }
+        assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Success with multiple tokens pins the session at `epoch`.
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rec = sent.clone();
+        remove_from_history_sending(&api, &["t1".into(), "t2".into()], epoch, move |session, toks| {
+            rec.lock().unwrap().push((session, toks));
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}, {"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap();
+        {
+            let sent = sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert!(std::sync::Arc::ptr_eq(&sent[0].0, &pinned_session));
+            assert_eq!(sent[0].1, vec!["t1".to_owned(), "t2".to_owned()]);
+        }
+
+        // Partial refusal, full refusal, missing feedbackResponses, and transport error all fail.
+        assert!(remove_from_history_sending(&api, &["t1".into(), "t2".into()], epoch, |_, _| async {
+            Ok(json!({"feedbackResponses": [{"isProcessed": true}, {"isProcessed": false}]}))
+        }).await.is_err());
+        assert!(remove_from_history_sending(&api, &["t1".into()], epoch, |_, _| async {
+            Ok(json!({"feedbackResponses": [{"isProcessed": false}]}))
+        }).await.is_err());
+        assert!(remove_from_history_sending(&api, &["t1".into()], epoch, |_, _| async {
+            Ok(json!({}))
+        }).await.is_err());
+        assert!(remove_from_history_sending(&api, &["t1".into()], epoch, |_, _| async {
+            Err(anyhow::anyhow!("network down"))
+        }).await.is_err());
+
+        // Account switch / sign-out invalidates epoch and sends nothing.
+        api.sign_out();
+        let c = called.clone();
+        let err = remove_from_history_sending(&api, &["t1".into()], epoch, move |_, _| {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap_err();
+        assert!(err.downcast_ref::<HistoryAccountChanged>().is_some(), "{err:#}");
+        assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Signed out at the current epoch also sends nothing (never anonymous).
+        let c = called.clone();
+        let err = remove_from_history_sending(&api, &["t1".into()], api.epoch(), move |_, _| {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(json!({"feedbackResponses": [{"isProcessed": true}]})) }
+        })
+        .await
+        .unwrap_err();
+        assert!(err.downcast_ref::<HistoryAccountChanged>().is_some(), "{err:#}");
+        assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 0);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -37,6 +37,7 @@ ui-add-queue = कतार में जोड़ें
 ui-remove-queue = कतार से हटाएँ
 ui-add-playlist = प्लेलिस्ट में जोड़ें
 ui-remove-playlist = प्लेलिस्ट से हटाएँ
+ui-remove-history = इतिहास से हटाएँ
 ui-save-library = लाइब्रेरी में सहेजें
 ui-remove-library = लाइब्रेरी से हटाएँ
 ui-like = जैसे

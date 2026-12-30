@@ -29,6 +29,7 @@ backend-rating = Penilaian lagu
 backend-channel-switch = Beralih channel
 backend-move-playlist = Pindah posisi di playlist
 backend-remove-failed = Tidak dapat menghapus dari playlist: { $error }
+backend-remove-history-failed = Tidak dapat menghapus dari riwayat: { $error }
 backend-delete-playlist-failed = Tidak dapat menghapus playlist: { $error }
 backend-delete-upload-failed = Tidak dapat menghapus “{ $title }”: { $error }
 backend-channel-wait-likes = Tunggu hingga proses suka yang sedang berjalan selesai
