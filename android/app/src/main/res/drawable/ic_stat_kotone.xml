@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome Kotone disc (r=10, CW) with cutout inner ring (r=6.45 CCW / r=5.25 CW)
+         and cutout play triangle (CCW) using default nonZero winding. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2 A10,10 0 1,1 12,22 A10,10 0 1,1 12,2 Z M12,5.55 A6.45,6.45 0 1,0 12,18.45 A6.45,6.45 0 1,0 12,5.55 Z M12,6.75 A5.25,5.25 0 1,1 12,17.25 A5.25,5.25 0 1,1 12,6.75 Z M10.2,9.2 L10.2,14.8 L15.1,12 Z" />
+</vector>

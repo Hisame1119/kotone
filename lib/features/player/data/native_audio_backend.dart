@@ -82,6 +82,23 @@ AudioLoadConfiguration buildNativeAudioLoadConfiguration() {
   );
 }
 
+/// Android media notification small icon resource referenced by `audio_service`.
+///
+/// Kept in sync with `android/app/src/main/res/drawable/ic_stat_kotone.xml`
+/// and `android/app/src/main/res/raw/keep.xml` (#329).
+const String kotoneAndroidNotificationIcon = 'drawable/ic_stat_kotone';
+
+/// Builds the [AudioServiceConfig] for Android/iOS media notifications.
+@visibleForTesting
+AudioServiceConfig buildNativeAudioServiceConfig() {
+  return const AudioServiceConfig(
+    androidNotificationChannelId: 'io.github.hisame1119.ytm_lyrics.audio',
+    androidNotificationChannelName: 'Kotone',
+    androidNotificationOngoing: true,
+    androidNotificationIcon: kotoneAndroidNotificationIcon,
+  );
+}
+
 bool _isManifestUri(Uri uri) {
   final lowerPath = uri.path.toLowerCase();
   final lowerFrag = uri.fragment.toLowerCase();
@@ -831,11 +848,7 @@ class NativeAudioBackend implements AudioBackend {
 
     return AudioService.init(
       builder: () => _YtmAudioServiceHandler(),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'io.github.hisame1119.ytm_lyrics.audio',
-        androidNotificationChannelName: 'Kotone',
-        androidNotificationOngoing: true,
-      ),
+      config: buildNativeAudioServiceConfig(),
     );
   }
 
