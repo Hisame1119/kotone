@@ -61,6 +61,7 @@ export class JamRoomDO {
 
   private pendingStateFlush = false;
   private pendingStateTimer: unknown = null;
+  private nextSweepAt: number | null = null;
 
   constructor(state: DurableObjectState, env: Env) {
     this.state = state;
@@ -248,6 +249,8 @@ export class JamRoomDO {
       }
     }
 
+    // Clear the completed sweep slot so scheduleNextAlarm sets the next 30s sweep.
+    this.nextSweepAt = null;
     if (this.active) {
       await this.scheduleNextAlarm();
     }
@@ -261,7 +264,13 @@ export class JamRoomDO {
     member.lastSeenAt = now;
 
     // Enforce frame type and 512 KiB UTF-8 byte limit before JSON parsing.
-    if (typeof data !== "string" || utf8ByteLength(data) > MAX_MESSAGE_BYTES) {
+    if (typeof data !== "string") {
+      this.safeClose(ws, 1009, "message_too_large");
+      await this.removeMember(ws);
+      return;
+    }
+    const byteLen = utf8ByteLength(data);
+    if (byteLen > MAX_MESSAGE_BYTES) {
       this.safeClose(ws, 1009, "message_too_large");
       await this.removeMember(ws);
       return;
@@ -275,20 +284,47 @@ export class JamRoomDO {
       return;
     }
 
+    const isHost = member.id === this.hostId;
+    const rateLimit = isHost ? HOST_RATE_LIMIT : GUEST_RATE_LIMIT;
+
+    // For non-host sockets, large frames (>128 bytes cannot be `ping` or `bye`) consume the
+    // message rate-limit bucket BEFORE JSON.parse so malformed/unknown/host-only floods cannot bypass it.
+    let bucketConsumed = false;
+    if (!isHost && byteLen > 128) {
+      if (!this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, GUEST_RATE_LIMIT)) {
+        this.safeSendJson(ws, { t: "error", code: "rate" });
+        return;
+      }
+      bucketConsumed = true;
+    }
+
     let parsed: Record<string, unknown>;
     try {
       const value: unknown = JSON.parse(data);
-      if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, rateLimit)) {
+          this.safeSendJson(ws, { t: "error", code: "rate" });
+        }
+        return;
+      }
       parsed = value as Record<string, unknown>;
     } catch {
+      if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, rateLimit)) {
+        this.safeSendJson(ws, { t: "error", code: "rate" });
+      }
       return;
     }
 
     const type = parsed.t;
-    if (typeof type !== "string") return;
+    if (typeof type !== "string") {
+      if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, rateLimit)) {
+        this.safeSendJson(ws, { t: "error", code: "rate" });
+      }
+      return;
+    }
 
     // Clock-sync ping uses the separate ping quota and does not extend idle TTL.
-    if (type === "ping") {
+    if (type === "ping" && !bucketConsumed) {
       if (!this.consumeBucket(member.pingBucket, now, PING_RATE_WINDOW_MS, PING_RATE_LIMIT)) {
         return;
       }
@@ -301,16 +337,19 @@ export class JamRoomDO {
 
     // `bye` is always exempt from rate limits.
     if (type === "bye") {
-      await this.removeMember(ws);
       this.safeClose(ws, 1000, "bye");
+      await this.removeMember(ws);
       return;
     }
 
-    const isHost = member.id === this.hostId;
-
-    // `end` is always exempt from rate limits so a host can never be blocked from closing a room.
+    // Host `end` and `control` are exempt from rate limits so room closing and permission toggles
+    // can never be blocked or drift. Non-host attempts are rate-limited like any other guest frame.
     if (type === "end") {
       if (!isHost) {
+        if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, GUEST_RATE_LIMIT)) {
+          this.safeSendJson(ws, { t: "error", code: "rate" });
+          return;
+        }
         this.safeSendJson(ws, { t: "error", code: "denied", msg: "Only the host can do that" });
         return;
       }
@@ -318,9 +357,12 @@ export class JamRoomDO {
       return;
     }
 
-    // `control` is exempt from rate limits so host permission toggles never drift from server state.
     if (type === "control") {
       if (!isHost) {
+        if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, GUEST_RATE_LIMIT)) {
+          this.safeSendJson(ws, { t: "error", code: "rate" });
+          return;
+        }
         this.safeSendJson(ws, { t: "error", code: "denied", msg: "Only the host can do that" });
         return;
       }
@@ -337,6 +379,10 @@ export class JamRoomDO {
 
     if (type === "state") {
       if (!isHost) {
+        if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, GUEST_RATE_LIMIT)) {
+          this.safeSendJson(ws, { t: "error", code: "rate" });
+          return;
+        }
         this.safeSendJson(ws, { t: "error", code: "denied", msg: "Only the host can do that" });
         return;
       }
@@ -349,6 +395,9 @@ export class JamRoomDO {
         !Number.isFinite(parsed.pos) ||
         typeof parsed.playing !== "boolean"
       ) {
+        if (!this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, HOST_RATE_LIMIT)) {
+          this.safeSendJson(ws, { t: "error", code: "rate" });
+        }
         return;
       }
 
@@ -379,13 +428,15 @@ export class JamRoomDO {
       return;
     }
 
+    // All remaining message types (tick, req, unknown `t`) consume the rate bucket first.
+    if (!bucketConsumed && !this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, rateLimit)) {
+      this.safeSendJson(ws, { t: "error", code: "rate" });
+      return;
+    }
+
     if (type === "tick") {
       if (!isHost) {
         this.safeSendJson(ws, { t: "error", code: "denied", msg: "Only the host can do that" });
-        return;
-      }
-      if (!this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, HOST_RATE_LIMIT)) {
-        this.safeSendJson(ws, { t: "error", code: "rate" });
         return;
       }
       if (
@@ -419,11 +470,6 @@ export class JamRoomDO {
     }
 
     if (type === "req") {
-      const limit = isHost ? HOST_RATE_LIMIT : GUEST_RATE_LIMIT;
-      if (!this.consumeBucket(member.msgBucket, now, RATE_WINDOW_MS, limit)) {
-        this.safeSendJson(ws, { t: "error", code: "rate" });
-        return;
-      }
       const cmd = parsed.cmd;
       if (!cmd || typeof cmd !== "object" || Array.isArray(cmd)) return;
       const kind = (cmd as Record<string, unknown>).k;
@@ -543,6 +589,7 @@ export class JamRoomDO {
     this.latestTick = null;
     this.emptySince = null;
     this.lastActivityAt = 0;
+    this.nextSweepAt = null;
     this.members.clear();
 
     for (const ws of sockets) {
@@ -563,23 +610,30 @@ export class JamRoomDO {
     this.latestTick = null;
     this.emptySince = null;
     this.lastActivityAt = 0;
+    this.nextSweepAt = null;
     this.members.clear();
     await this.state.storage.deleteAlarm();
   }
 
   private async scheduleNextAlarm(): Promise<void> {
     if (!this.active) {
+      this.nextSweepAt = null;
       await this.state.storage.deleteAlarm();
       return;
     }
     const now = this.now();
     const idleDeadline = this.lastActivityAt + IDLE_TTL_MS;
     if (this.members.size === 0) {
+      this.nextSweepAt = null;
       const graceDeadline = (this.emptySince ?? now) + EMPTY_GRACE_MS;
       await this.state.storage.setAlarm(Math.min(graceDeadline, idleDeadline));
       return;
     }
-    await this.state.storage.setAlarm(Math.min(now + STALE_SWEEP_MS, idleDeadline));
+    // Preserve an earlier scheduled sweep so frequent joins/leaves cannot starve stale-socket eviction.
+    if (this.nextSweepAt === null || this.nextSweepAt <= now) {
+      this.nextSweepAt = now + STALE_SWEEP_MS;
+    }
+    await this.state.storage.setAlarm(Math.min(this.nextSweepAt, idleDeadline));
   }
 
   private consumeBucket(

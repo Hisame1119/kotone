@@ -403,11 +403,18 @@ impl Conn {
         Instant::now() - Duration::from_millis(age as u64)
     }
 
-    async fn run(mut self, mut out: mpsc::UnboundedReceiver<Out>) {
+    async fn run(self, out: mpsc::UnboundedReceiver<Out>) {
+        self.run_with(None, out, Duration::from_secs(2)).await;
+    }
+
+    async fn run_with(mut self, base_override: Option<String>, mut out: mpsc::UnboundedReceiver<Out>, retry_step: Duration) {
         let mut retries = 0;
         loop {
             let started = Instant::now();
-            let end = self.session(&mut out).await;
+            let end = match &base_override {
+                Some(base) => self.session_with_base(base, &mut out).await,
+                None => self.session(&mut out).await,
+            };
             // Drops spread over a long jam shouldn't add up to giving up.
             if started.elapsed() > Duration::from_secs(120) {
                 retries = 0;
@@ -434,7 +441,7 @@ impl Conn {
                         return;
                     }
                     self.emit(Event::Reconnecting);
-                    tokio::time::sleep(Duration::from_secs(2 * retries)).await;
+                    tokio::time::sleep(retry_step * retries).await;
                     // Leaving while reconnecting.
                     if matches!(out.try_recv(), Ok(Out::Leave)) || out.is_closed() {
                         return;
@@ -681,26 +688,8 @@ mod tests {
         let seen_paths = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen_paths_srv = seen_paths.clone();
 
-        let server = tokio::spawn(async move {
-            // Attempt 1: fail handshake with 429 (simulating transient rate-limit / failure).
-            let (mut s1, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 2048];
-            let n = s1.read(&mut buf).await.unwrap();
-            let req1 = String::from_utf8_lossy(&buf[..n]);
-            let path1 = req1.lines().next().unwrap_or_default().to_owned();
-            seen_paths_srv.lock().unwrap().push(path1);
-            s1.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .await
-                .unwrap();
-            drop(s1);
-
-            // Attempt 2: complete WS handshake, send Welcome + Ended.
-            let (mut s2, _) = listener.accept().await.unwrap();
-            let n = s2.read(&mut buf).await.unwrap();
-            let req2 = String::from_utf8_lossy(&buf[..n]);
-            let path2 = req2.lines().next().unwrap_or_default().to_owned();
-            seen_paths_srv.lock().unwrap().push(path2);
-            let ws_key = req2
+        let ws_accept = |req: &str| -> String {
+            let ws_key = req
                 .lines()
                 .find_map(|l| {
                     let (k, v) = l.split_once(':')?;
@@ -711,32 +700,59 @@ mod tests {
             hasher.update(ws_key.as_bytes());
             hasher.update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
             let accept = base64::engine::general_purpose::STANDARD.encode(hasher.finalize());
-            let resp = format!(
+            format!(
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
-            );
-            s2.write_all(resp.as_bytes()).await.unwrap();
+            )
+        };
+        let write_text_frame = |msg: &str| -> Vec<u8> {
+            let b = msg.as_bytes();
+            let mut f = vec![0x81];
+            if b.len() < 126 {
+                f.push(b.len() as u8);
+            } else {
+                f.push(126);
+                f.extend_from_slice(&(b.len() as u16).to_be_bytes());
+            }
+            f.extend_from_slice(b);
+            f
+        };
 
-            let write_text_frame = |msg: &str| -> Vec<u8> {
-                let b = msg.as_bytes();
-                let mut f = vec![0x81];
-                if b.len() < 126 {
-                    f.push(b.len() as u8);
-                } else {
-                    f.push(126);
-                    f.extend_from_slice(&(b.len() as u16).to_be_bytes());
-                }
-                f.extend_from_slice(b);
-                f
-            };
+        let server = tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            // Attempt 1: fail handshake with 429 (simulating transient rate-limit / failure).
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let n = s1.read(&mut buf).await.unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req1.lines().next().unwrap_or_default().to_owned());
+            s1.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            drop(s1);
+
+            // Attempt 2: complete WS handshake, send Welcome, then drop without Ended so `run` retries.
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let n = s2.read(&mut buf).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req2.lines().next().unwrap_or_default().to_owned());
+            s2.write_all(ws_accept(&req2).as_bytes()).await.unwrap();
             let welcome = r#"{"t":"welcome","you":"m1","host":"m1","control":false,"queue":true,"members":[{"id":"m1","name":"Host"}],"state":null,"tick":null,"now":1}"#;
             s2.write_all(&write_text_frame(welcome)).await.unwrap();
-            s2.write_all(&write_text_frame(r#"{"t":"ended"}"#)).await.unwrap();
             let _ = s2.shutdown().await;
+            drop(s2);
+
+            // Attempt 3: rejoin after Welcome must send `create=0`, then finish with Ended.
+            let (mut s3, _) = listener.accept().await.unwrap();
+            let n = s3.read(&mut buf).await.unwrap();
+            let req3 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req3.lines().next().unwrap_or_default().to_owned());
+            s3.write_all(ws_accept(&req3).as_bytes()).await.unwrap();
+            s3.write_all(&write_text_frame(r#"{"t":"ended"}"#)).await.unwrap();
+            let _ = s3.shutdown().await;
         });
 
-        let (_out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let (_out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
-        let mut conn = Conn {
+        let conn = Conn {
             code: "ABC234".into(),
             create: true,
             name: "Host".into(),
@@ -744,23 +760,20 @@ mod tests {
             wake: Arc::new(|| {}),
             offset: Arc::new(AtomicI64::new(0)),
         };
-        let base = format!("ws://{addr}");
 
-        // First attempt drops before Welcome: `create` must remain true.
-        let end1 = conn.session_with_base(&base, &mut out_rx).await;
-        assert!(matches!(end1, End::Dropped(_)));
-        assert!(conn.create, "create flag must stay true until Welcome is received");
-
-        // Second attempt sends `create=1`, receives Welcome, and clears `create` to false.
-        let end2 = conn.session_with_base(&base, &mut out_rx).await;
-        assert!(matches!(end2, End::Done(Some(_))));
-        assert!(!conn.create, "create flag must flip to false after Welcome");
-        assert!(matches!(ev_rx.try_recv(), Ok(Event::Welcome { .. })));
-
+        // Run the full retry loop (`Conn::run_with`) end-to-end.
+        conn.run_with(Some(format!("ws://{addr}")), out_rx, Duration::from_millis(10)).await;
         server.await.unwrap();
+
         let paths = seen_paths.lock().unwrap();
-        assert_eq!(paths.len(), 2);
-        assert!(paths[0].contains("create=1"), "{}", paths[0]);
-        assert!(paths[1].contains("create=1"), "{}", paths[1]);
+        assert_eq!(paths.len(), 3, "{paths:?}");
+        assert!(paths[0].contains("create=1"), "attempt 1 must create: {}", paths[0]);
+        assert!(paths[1].contains("create=1"), "retry before Welcome must still send create=1: {}", paths[1]);
+        assert!(paths[2].contains("create=0"), "rejoin after Welcome must send create=0: {}", paths[2]);
+
+        let events: Vec<_> = std::iter::from_fn(|| ev_rx.try_recv().ok()).collect();
+        assert!(events.iter().any(|e| matches!(e, Event::Reconnecting)));
+        assert!(events.iter().any(|e| matches!(e, Event::Welcome { .. })));
+        assert!(events.iter().any(|e| matches!(e, Event::Closed(_))));
     }
 }

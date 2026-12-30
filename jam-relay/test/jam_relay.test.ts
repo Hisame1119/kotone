@@ -745,4 +745,82 @@ describe("Kotone Jam Relay", () => {
     expect(xssHtml).not.toContain("alert(1)");
     expect(xssHtml).not.toContain("kotone://");
   });
+
+  it("rate-limits guest malformed JSON, unknown types, and host-only command floods", async () => {
+    const _host = (await h.connectWs("XYZ234", { create: true, name: "Host", ip: "198.51.100.11" })).ws!;
+    const guest = (await h.connectWs("XYZ234", { create: false, name: "Flooder", ip: "198.51.100.12" })).ws!;
+
+    // Mix malformed JSON, unknown `t`, guest `control`/`end`/`state`/`tick`, and large invalid payloads.
+    for (let i = 0; i < 4; i++) guest.send("{not-json");
+    for (let i = 0; i < 4; i++) guest.send(JSON.stringify({ t: "unknown_kind", n: i }));
+    for (let i = 0; i < 3; i++) guest.send(JSON.stringify({ t: "control", on: true, queue: true }));
+    for (let i = 0; i < 3; i++) guest.send(JSON.stringify({ t: "end" }));
+    for (let i = 0; i < 3; i++) guest.send(JSON.stringify({ t: "state", queue: [], index: 0, vid: "", pos: 0, playing: false }));
+    for (let i = 0; i < 3; i++) guest.send(JSON.stringify({ t: "tick", vid: "dQw4w9WgXcQ", pos: 0, playing: false }));
+    // Total so far: 20 frames (full GUEST_RATE_LIMIT). Next frames must all return `rate`, never bypass!
+    guest.send("{" + "x".repeat(4000));
+    expect(guest.jsonMessages().at(-1)).toEqual({ t: "error", code: "rate" });
+    guest.send(JSON.stringify({ t: "control", on: true, queue: true }));
+    expect(guest.jsonMessages().at(-1)).toEqual({ t: "error", code: "rate" });
+    guest.send(JSON.stringify({ t: "end" }));
+    expect(guest.jsonMessages().at(-1)).toEqual({ t: "error", code: "rate" });
+    guest.send(JSON.stringify({ t: "unknown_kind" }));
+    expect(guest.jsonMessages().at(-1)).toEqual({ t: "error", code: "rate" });
+
+    // `bye` remains exempt even while the guest's bucket is exhausted.
+    guest.send(JSON.stringify({ t: "bye" }));
+    expect(guest.readyState).toBe(3);
+    expect(_host.readyState).toBe(1);
+
+    h.assertZeroPersistentWrites();
+  });
+
+  it("preserves the scheduled stale-socket sweep alarm across frequent joins and leaves", async () => {
+    const host = (await h.connectWs("QRS567", { create: true, name: "Host" })).ws!;
+    const steadyGuest = (await h.connectWs("QRS567", { create: false, name: "Steady" })).ws!;
+    const storage = h.rooms.instances.get("QRS567")!.storage;
+    const firstSweepAt = storage.alarmTime!;
+    expect(firstSweepAt).toBe(h.nowMs + STALE_SWEEP_MS);
+
+    // Host goes silently unresponsive.
+    host.dropSilently();
+
+    // Another guest joins and leaves 15s later: alarm must NOT be pushed past firstSweepAt!
+    h.advance(15_000);
+    steadyGuest.send("ping");
+    const churn1 = (await h.connectWs("QRS567", { create: false, name: "Churn1", ip: "203.0.113.71" })).ws!;
+    expect(storage.alarmTime).toBe(firstSweepAt);
+    churn1.close(1000, "bye");
+    expect(storage.alarmTime).toBe(firstSweepAt);
+
+    // Fire 30s sweep cycles while churn continues every 15s; host must still be evicted at 90s.
+    h.advance(15_000);
+    await h.triggerAlarm("QRS567");
+    expect(storage.alarmTime).toBe(h.nowMs + STALE_SWEEP_MS);
+
+    h.advance(15_000);
+    steadyGuest.send("ping");
+    const churn2 = (await h.connectWs("QRS567", { create: false, name: "Churn2", ip: "203.0.113.72" })).ws!;
+    churn2.close(1000, "bye");
+
+    h.advance(15_000);
+    await h.triggerAlarm("QRS567");
+
+    h.advance(15_000);
+    steadyGuest.send("ping");
+    const churn3 = (await h.connectWs("QRS567", { create: false, name: "Churn3", ip: "203.0.113.73" })).ws!;
+    churn3.close(1000, "bye");
+
+    h.advance(15_000);
+    await h.triggerAlarm("QRS567");
+
+    const promoted = steadyGuest.jsonMessages().filter((m) => m.t === "members").at(-1);
+    expect(promoted).toEqual({
+      t: "members",
+      host: "m2",
+      members: [{ id: "m2", name: "Steady" }],
+    });
+
+    h.assertZeroPersistentWrites();
+  });
 });
