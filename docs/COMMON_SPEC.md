@@ -245,7 +245,7 @@
 | 用途 | 使うもの |
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
-| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
+| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。一覧の `itemBuilder` の中だけでテーマを読むと、テーマを切り替えても項目が作り直されず前の色が残るため、外側の `build` で読んだ値を渡す（#317）。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
 | ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
