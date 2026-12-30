@@ -506,11 +506,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           allDownloaded:
               allPlayable.isNotEmpty &&
               allPlayable.every((t) => s.isDownloaded(t.videoId)),
+          anyRunning: allPlayable.any((t) => s.isRunning(t.videoId)),
           anyDownloading: allPlayable.any((t) => s.isDownloading(t.videoId)),
         ),
       ),
     );
     final allDownloaded = dlSummary.allDownloaded;
+    final anyRunning = dlSummary.anyRunning;
     final anyDownloading = dlSummary.anyDownloading;
     // 対象の記録は保存の記録の ID と browseId の両方で引く
     final targetRecord = ref.watch(
@@ -521,7 +523,8 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
         ),
       ),
     );
-    final isCardGrid = playable.isEmpty && _tracks.any((t) => t.isCollection);
+    final isCardGrid =
+        playable.isEmpty && listedTracks.any((t) => t.isCollection);
     // 画像の取得が開いた後に終わっても出るよう、毎回最新の状態から引く
     final recordId = widget.args.downloadedCollectionId;
     // 3 リストは同梱アセット最優先で、行・グリッド・ヘッダー・メニューで
@@ -819,7 +822,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                         artworkUrl: headerArt,
                                                       ),
                                                     ),
-                                              child: anyDownloading
+                                              child: anyRunning
                                                   ? SizedBox(
                                                       width: 18,
                                                       height: 18,
@@ -829,6 +832,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                             color: surface
                                                                 .foreground,
                                                           ),
+                                                    )
+                                                  : anyDownloading
+                                                  ? Icon(
+                                                      Icons.schedule_rounded,
+                                                      size: 21,
+                                                      color: surface.foreground,
                                                     )
                                                   : allDownloaded
                                                   ? DownloadedMark.forRecord(
@@ -1030,7 +1039,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                     ),
                   ),
                 )
-              else if (playable.isEmpty && _tracks.any((t) => t.isCollection))
+              else if (isCardGrid)
                 SliverSafeArea(
                   top: false,
                   bottom: false,
@@ -1045,7 +1054,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                         spacing: 8,
                         runSpacing: 12,
                         children: [
-                          for (final item in _tracks)
+                          for (final item in listedTracks)
                             YtmShelfCard(
                               item: item,
                               queueContext: const [],
@@ -1167,6 +1176,10 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   Widget _buildSuggestions(BuildContext context) {
     final canAdd = _canModify;
+    final visibleSuggestions = filterExplicitTracks(
+      _suggestions,
+      hideExplicit: ref.watch(hideExplicitProvider),
+    );
     return Column(
       key: const Key('playlist_suggestions'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1201,7 +1214,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             padding: EdgeInsets.all(16),
             child: Center(child: CircularProgressIndicator()),
           )
-        else if (_suggestions.isEmpty)
+        else if (visibleSuggestions.isEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
             child: Text(
@@ -1210,16 +1223,18 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
             ),
           )
         else
-          for (var i = 0; i < _suggestions.length; i++)
+          for (var i = 0; i < visibleSuggestions.length; i++)
             YtmTrackTile(
-              key: ValueKey<String>('suggestion_${_suggestions[i].videoId}'),
-              track: _suggestions[i],
-              queueContext: _suggestions,
+              key: ValueKey<String>(
+                'suggestion_${visibleSuggestions[i].videoId}',
+              ),
+              track: visibleSuggestions[i],
+              queueContext: visibleSuggestions,
               trailingWidget: IconButton(
                 key: Key('suggestion_add_$i'),
                 tooltip: context.l10n.menuAddToPlaylist,
                 onPressed: canAdd
-                    ? () => unawaited(_addSuggestion(_suggestions[i]))
+                    ? () => unawaited(_addSuggestion(visibleSuggestions[i]))
                     : null,
                 icon: const Icon(Icons.playlist_add_rounded),
               ),
@@ -1687,6 +1702,10 @@ class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
   }
 
   Widget _buildBody(BuildContext context, double height) {
+    final visibleResults = filterExplicitTracks(
+      _results,
+      hideExplicit: ref.watch(hideExplicitProvider),
+    );
     return SafeArea(
       child: SizedBox(
         height: height,
@@ -1716,15 +1735,15 @@ class _AddSongSheetState extends ConsumerState<_AddSongSheet> {
               child: _searching
                   ? const Center(child: CircularProgressIndicator())
                   : ListView.builder(
-                      itemCount: _results.length,
+                      itemCount: visibleResults.length,
                       itemBuilder: (context, i) {
-                        final track = _results[i];
+                        final track = visibleResults[i];
                         final done = _added.contains(track.videoId);
                         return YtmTrackTile(
                           track: track,
                           // Stays in this sheet.
                           playEpisodesDirectly: true,
-                          queueContext: _results,
+                          queueContext: visibleResults,
                           trailingWidget: IconButton(
                             key: Key('add_song_result_$i'),
                             tooltip: done

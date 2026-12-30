@@ -924,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "僅透過 Wi-Fi 下載",
   "settingsSmartDownloadsWifiOnlySubtitle": "僅適用於智慧型下載。不會限制手動下載。",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{智慧型下載：{count}首歌曲正在等待 Wi-Fi 連線}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智慧型下載：{count}首歌曲正在等待網路連線}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智慧型下載：{count}首歌曲正在等待網路連線}}",
+  "explicitBadgeLabel": "含露骨內容",
+  "searchLoadMore": "載入更多"
 }

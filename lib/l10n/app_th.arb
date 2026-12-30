@@ -924,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "ดาวน์โหลดผ่าน Wi-Fi เท่านั้น",
   "settingsSmartDownloadsWifiOnlySubtitle": "ใช้กับการดาวน์โหลดอัจฉริยะเท่านั้น ไม่จำกัดการดาวน์โหลดด้วยตนเอง",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่อ Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่ออินเทอร์เน็ต}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่ออินเทอร์เน็ต}}",
+  "explicitBadgeLabel": "เนื้อหาไม่เหมาะสม",
+  "searchLoadMore": "โหลดเพิ่มเติม"
 }

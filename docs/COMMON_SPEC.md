@@ -236,6 +236,7 @@
   - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
   - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
 - ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+- 待機中と実行中の表示（#336）: 進捗の輪（`CircularProgressIndicator`）は実行中（`DownloadsState.isRunning`）だけに出し、待機中（`queued`、再試行待ち・Wi-Fi 待ちを含む）は動かない時計の印（`Icons.schedule_rounded`）にする（キュー行・プレイヤー・曲の行・まとまり・エピソードのボタン共通）。`DownloadsState.isDownloading` は取り消し・二重投入判定のため待機中を含めたままにする。
 
 ---
 
@@ -244,13 +245,14 @@
 | 用途 | 使うもの |
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
-| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
+| 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。一覧の `itemBuilder` の中だけでテーマを読むと、テーマを切り替えても項目が作り直されず前の色が残るため、外側の `build` で読んだ値を渡す（#317）。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
 | ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
 | タブバーの折りたたみ | `NavBarScrollTracker` |
 | 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| 露骨な曲の非表示・E マーク | 曲の一覧を足すときは画面の `build` で `hideExplicitProvider` と `filterExplicitTracks` / `filterExplicitShelves`（`ytm_models.dart`）を適用し、取得結果やキャッシュは変えない。該当曲（`isExplicit && isPlayable`）の E マークは共通部品 `ExplicitBadge`（`explicit_badge.dart`、読み上げ名 `explicitBadgeLabel`）を使い、曲の行・棚カード・ライブラリグリッドは副題の先頭（副題が空でも表示）、クイックアクセスは曲名の後ろへ置く。アルバム・プレイリストには付けない。非表示の対象外はダウンロード一覧、再生キューの既存行（再生時スキップで対応）、プレイリスト並べ替え画面、ポッドキャストのエピソード専用行（#319） |
 | エピソードの詳細・番組を開く | `showYtmEpisode`／`showYtmBrowseSheet(isPodcastShow:)`（`ytm_browse_sheet.dart`） |
 | エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |

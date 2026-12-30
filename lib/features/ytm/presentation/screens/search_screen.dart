@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,7 @@ import '../../../../l10n/app_l10n.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/general_settings_provider.dart';
+import '../../data/ytm_innertube_client.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
@@ -114,6 +116,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   static const double _filterBarHorizontalPadding = 14;
   static const double _filterBarVerticalPadding = 3;
   static const double _filterChipMinHeight = 34;
+  static const double _loadMoreTriggerExtent = 600;
+  static const int _maxAutoFillEmptyPages = 3;
 
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -123,6 +127,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   };
   YtmSearchFilter _filter = YtmSearchFilter.songs;
   List<YtmTrack> _results = const [];
+  String? _continuation;
+  final Set<String> _usedTokens = {};
+  Future<bool>? _loadingMore;
+  Object? _loadMoreError;
+  CancelToken? _searchCancelToken;
+  int _autoFillEmptyPages = 0;
   bool _hasSearched = false;
   bool _isSearching = false;
   bool _categoriesExpanded = false;
@@ -193,20 +203,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
-  void _exitSearch() {
-    _dismissKeyboard();
+  void _resetSearchState({bool clearResults = true}) {
+    _searchCancelToken?.cancel('superseded');
+    _searchCancelToken = null;
     _searchGeneration++;
-    _queryController.clear();
-    setState(() {
+    _loadingMore = null;
+    _continuation = null;
+    _usedTokens.clear();
+    _loadMoreError = null;
+    _autoFillEmptyPages = 0;
+    if (clearResults) {
       _hasSearched = false;
       _isSearching = false;
       _results = const [];
       _errorMessage = null;
-    });
+    }
+  }
+
+  void _exitSearch() {
+    _dismissKeyboard();
+    _queryController.clear();
+    setState(() => _resetSearchState());
   }
 
   @override
   void dispose() {
+    _searchCancelToken?.cancel('disposed');
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();
     _searchFocusNode.dispose();
@@ -272,23 +294,38 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
+  static String _resultKey(YtmTrack track) =>
+      track.isCollection ? 'b:${track.browseId}' : 'v:${track.videoId}';
+
+  static List<YtmTrack> _dedupeResults(
+    List<YtmTrack> existing,
+    List<YtmTrack> added,
+  ) {
+    final seen = {for (final track in existing) _resultKey(track)};
+    return [
+      ...existing,
+      for (final track in added)
+        if (seen.add(_resultKey(track))) track,
+    ];
+  }
+
   Future<void> _executeSearch(String rawQuery) async {
     final query = rawQuery.trim();
     if (query.isEmpty) {
-      setState(() {
-        _hasSearched = false;
-        _isSearching = false;
-        _results = const [];
-        _errorMessage = null;
-      });
+      setState(() => _resetSearchState());
       return;
     }
 
     _dismissKeyboard();
-    final gen = ++_searchGeneration;
+    late final int gen;
+    late final CancelToken cancelToken;
     setState(() {
+      _resetSearchState(clearResults: false);
+      gen = _searchGeneration;
+      cancelToken = _searchCancelToken = CancelToken();
       _hasSearched = true;
       _isSearching = true;
+      _results = const [];
       _errorMessage = null;
     });
 
@@ -297,12 +334,26 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
 
     try {
-      final items = await ref
-          .read(ytmInnerTubeClientProvider)
-          .search(query, filter: _filter);
+      final client = ref.read(ytmInnerTubeClientProvider);
+      final YtmSearchPage page;
+      if (client is YtmSearchPageApi) {
+        page = await (client as YtmSearchPageApi).searchPage(
+          query,
+          filter: _filter,
+          cancelToken: cancelToken,
+        );
+      } else {
+        final items = await client.search(
+          query,
+          filter: _filter,
+          cancelToken: cancelToken,
+        );
+        page = YtmSearchPage(items: items);
+      }
       if (!mounted || gen != _searchGeneration) return;
       setState(() {
-        _results = items;
+        _results = _dedupeResults(const [], page.items);
+        _continuation = page.continuation;
         _isSearching = false;
       });
     } catch (e) {
@@ -312,6 +363,96 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _errorMessage = e;
       });
     }
+  }
+
+  Future<bool> _loadMore({bool resetEmptyCap = false}) {
+    if (resetEmptyCap) {
+      _autoFillEmptyPages = 0;
+    }
+    final pending = _loadingMore;
+    if (pending != null) return pending;
+    final token = _continuation;
+    if (token == null || _isSearching || _errorMessage != null) {
+      return Future.value(false);
+    }
+    final client = ref.read(ytmInnerTubeClientProvider);
+    if (client is! YtmSearchPageApi) {
+      return Future.value(false);
+    }
+    final gen = _searchGeneration;
+    final cancelToken = _searchCancelToken;
+    final beforeVisibleCount = filterExplicitTracks(
+      _results,
+      hideExplicit: ref.read(hideExplicitProvider),
+    ).length;
+    late final Future<bool> future;
+    future =
+        _fetchMore(
+          client as YtmSearchPageApi,
+          token,
+          gen,
+          cancelToken,
+          beforeVisibleCount,
+        ).whenComplete(() {
+          if (!mounted ||
+              gen != _searchGeneration ||
+              !identical(_loadingMore, future)) {
+            return;
+          }
+          setState(() => _loadingMore = null);
+        });
+    setState(() {
+      _loadingMore = future;
+      _loadMoreError = null;
+    });
+    return future;
+  }
+
+  Future<bool> _fetchMore(
+    YtmSearchPageApi api,
+    String token,
+    int gen,
+    CancelToken? cancelToken,
+    int beforeVisibleCount,
+  ) async {
+    try {
+      final page = await api.fetchSearchContinuation(
+        token,
+        cancelToken: cancelToken,
+      );
+      if (!mounted || gen != _searchGeneration) return false;
+      _usedTokens.add(token);
+      final merged = _dedupeResults(_results, page.items);
+      final afterVisibleCount = filterExplicitTracks(
+        merged,
+        hideExplicit: ref.read(hideExplicitProvider),
+      ).length;
+      final nextToken =
+          page.continuation != null && !_usedTokens.contains(page.continuation)
+          ? page.continuation
+          : null;
+      setState(() {
+        _results = merged;
+        _continuation = nextToken;
+        _autoFillEmptyPages = afterVisibleCount > beforeVisibleCount
+            ? 0
+            : _autoFillEmptyPages + 1;
+      });
+      return true;
+    } catch (e) {
+      if (!mounted || gen != _searchGeneration) return false;
+      setState(() => _loadMoreError = e);
+      return false;
+    }
+  }
+
+  void _onSentinelTriggered(int generation) {
+    if (!mounted || generation != _searchGeneration) return;
+    if (_loadMoreError != null ||
+        _autoFillEmptyPages >= _maxAutoFillEmptyPages) {
+      return;
+    }
+    unawaited(_loadMore());
   }
 
   IconData _filterIcon(YtmSearchFilter f) {
@@ -496,10 +637,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         onChanged: (val) {
                           setState(() {
-                            if (val.trim().isEmpty && _hasSearched) {
-                              _hasSearched = false;
-                              _results = const [];
-                              _errorMessage = null;
+                            if (val.trim().isEmpty &&
+                                (_hasSearched || _isSearching)) {
+                              _resetSearchState();
                             }
                           });
                         },
@@ -540,11 +680,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               ),
                               onPressed: () {
                                 _queryController.clear();
-                                setState(() {
-                                  _hasSearched = false;
-                                  _results = const [];
-                                  _errorMessage = null;
-                                });
+                                setState(() => _resetSearchState());
                               },
                               icon: const Icon(Icons.close_rounded, size: 18),
                             )
@@ -657,11 +793,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         _scrollFilterIntoView(f);
         return;
       }
-      setState(() => _filter = f);
+      final hasQuery = _queryController.text.trim().isNotEmpty;
+      setState(() {
+        _filter = f;
+        if (!hasQuery) {
+          _resetSearchState();
+        }
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _filter == f) _scrollFilterIntoView(f);
       });
-      if (_queryController.text.trim().isNotEmpty) {
+      if (hasQuery) {
         unawaited(_executeSearch(_queryController.text));
       }
     }
@@ -833,16 +975,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ],
                 ),
               ),
-              data: (shelves) => Column(
-                key: ValueKey<String>('search_explore_data_${shelves.length}'),
-                children: [
-                  for (var i = 0; i < shelves.length; i++)
-                    StaggeredFadeSlide(
-                      index: i.clamp(0, 6),
-                      child: YtmShelfSection(shelf: shelves[i]),
-                    ),
-                ],
-              ),
+              data: (rawShelves) {
+                final shelves = filterExplicitShelves(
+                  rawShelves,
+                  hideExplicit: ref.watch(hideExplicitProvider),
+                );
+                return Column(
+                  key: ValueKey<String>(
+                    'search_explore_data_${shelves.length}',
+                  ),
+                  children: [
+                    for (var i = 0; i < shelves.length; i++)
+                      StaggeredFadeSlide(
+                        index: i.clamp(0, 6),
+                        child: YtmShelfSection(shelf: shelves[i]),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ],
@@ -1007,6 +1157,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _buildSearchResultsBody(double bottomInset) {
+    final generation = _searchGeneration;
     if (_isSearching) {
       return const Center(
         key: ValueKey('search_loading'),
@@ -1030,33 +1181,203 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       _results,
       hideExplicit: hideExplicit,
     );
+    final canAutoLoadMore =
+        _continuation != null &&
+        _loadingMore == null &&
+        _loadMoreError == null &&
+        _autoFillEmptyPages < _maxAutoFillEmptyPages;
+    final canManualLoadMore =
+        _continuation != null &&
+        _loadingMore == null &&
+        _loadMoreError == null &&
+        _autoFillEmptyPages >= _maxAutoFillEmptyPages;
+
     if (visibleResults.isEmpty) {
+      if (_loadingMore != null) {
+        return const Center(
+          key: ValueKey('search_loading'),
+          child: CircularProgressIndicator(),
+        );
+      }
+      if (_loadMoreError != null) {
+        return Center(
+          key: const ValueKey('search_more_error'),
+          child: AppErrorState(
+            message: context.l10n.searchFailed(
+              localizeUserError(context.l10n, _loadMoreError!),
+            ),
+            retryButtonKey: const Key('search_more_retry_btn'),
+            retryTooltip: context.l10n.commonRetry,
+            onRetry: () => unawaited(_loadMore()),
+          ),
+        );
+      }
+      if (canAutoLoadMore) {
+        return Center(
+          key: const ValueKey('search_loading'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              _SearchLoadMoreSentinel(
+                key: ValueKey<String>(
+                  'search_more_sentinel_${generation}_$_continuation',
+                ),
+                onTriggered: () => _onSentinelTriggered(generation),
+              ),
+            ],
+          ),
+        );
+      }
       return Center(
         key: const ValueKey('search_empty'),
-        child: Text(context.l10n.searchNoResults),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(context.l10n.searchNoResults, textAlign: TextAlign.center),
+              if (canManualLoadMore) ...[
+                const SizedBox(height: 12),
+                TextButton(
+                  key: const Key('search_load_more_btn'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  ),
+                  onPressed: () => unawaited(_loadMore(resetEmptyCap: true)),
+                  child: Text(context.l10n.searchLoadMore),
+                ),
+              ],
+            ],
+          ),
+        ),
       );
     }
 
-    return ListView.builder(
-      key: ValueKey<String>(
-        'search_results_${_filter.name}_${visibleResults.length}',
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset),
-      itemCount: visibleResults.length,
-      itemBuilder: (context, index) {
-        return StaggeredFadeSlide(
-          index: index.clamp(0, 6),
-          beginOffset: const Offset(0, 0.04),
-          child: YtmTrackTile(
-            track: visibleResults[index],
-            // 検索結果順のキューにせず単曲で再生し、続きは自動再生に任せる。
-            queueContext: [visibleResults[index]],
-          ),
-        );
+    final hasFooter =
+        _loadingMore != null ||
+        _loadMoreError != null ||
+        canManualLoadMore ||
+        canAutoLoadMore;
+
+    return NotificationListener<ScrollNotification>(
+      key: ValueKey<String>('search_results_$generation'),
+      onNotification: (notification) {
+        if (generation != _searchGeneration) return false;
+        if (notification.metrics.extentAfter < _loadMoreTriggerExtent &&
+            _loadMoreError == null &&
+            _autoFillEmptyPages < _maxAutoFillEmptyPages) {
+          unawaited(_loadMore());
+        }
+        return false;
       },
+      child: ListView.builder(
+        key: ValueKey<String>('search_results_list_$generation'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(0, 8, 0, bottomInset),
+        itemCount: visibleResults.length + (hasFooter ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (index == visibleResults.length) {
+            return _buildResultsFooter(
+              generation: generation,
+              canAutoLoadMore: canAutoLoadMore,
+              canManualLoadMore: canManualLoadMore,
+            );
+          }
+          return StaggeredFadeSlide(
+            index: index.clamp(0, 6),
+            beginOffset: const Offset(0, 0.04),
+            child: YtmTrackTile(
+              track: visibleResults[index],
+              // 検索結果順のキューにせず単曲で再生し、続きは自動再生に任せる。
+              queueContext: [visibleResults[index]],
+            ),
+          );
+        },
+      ),
     );
   }
+
+  Widget _buildResultsFooter({
+    required int generation,
+    required bool canAutoLoadMore,
+    required bool canManualLoadMore,
+  }) {
+    if (_loadingMore != null) {
+      return const Padding(
+        key: Key('search_more_loading'),
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_loadMoreError != null) {
+      return AppErrorState(
+        key: const Key('search_more_error'),
+        message: context.l10n.searchFailed(
+          localizeUserError(context.l10n, _loadMoreError!),
+        ),
+        retryButtonKey: const Key('search_more_retry_btn'),
+        retryTooltip: context.l10n.commonRetry,
+        onRetry: () => unawaited(_loadMore()),
+      );
+    }
+    if (canManualLoadMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        child: Center(
+          child: TextButton(
+            key: const Key('search_load_more_btn'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+            ),
+            onPressed: () => unawaited(_loadMore(resetEmptyCap: true)),
+            child: Text(context.l10n.searchLoadMore),
+          ),
+        ),
+      );
+    }
+    if (canAutoLoadMore) {
+      return _SearchLoadMoreSentinel(
+        key: ValueKey<String>(
+          'search_more_sentinel_${generation}_$_continuation',
+        ),
+        onTriggered: () => _onSentinelTriggered(generation),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _SearchLoadMoreSentinel extends StatefulWidget {
+  const _SearchLoadMoreSentinel({super.key, required this.onTriggered});
+
+  final VoidCallback onTriggered;
+
+  @override
+  State<_SearchLoadMoreSentinel> createState() =>
+      _SearchLoadMoreSentinelState();
+}
+
+class _SearchLoadMoreSentinelState extends State<_SearchLoadMoreSentinel> {
+  bool _scheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  void _schedule() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onTriggered();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 String _searchFilterLabel(AppLocalizations l10n, YtmSearchFilter filter) {
