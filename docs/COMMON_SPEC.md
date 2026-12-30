@@ -246,7 +246,7 @@
 |---|---|
 | タップ領域 | `lib/app/tap_target.dart`（`kMinTapTarget`、`kMinTapTargetConstraints`、`MinTapTarget`） |
 | 色・面 | `context.kotoneTheme`（`lib/app/app_theme.dart` の `KotoneSurfaceTheme`）。色を直書きしない。一覧の `itemBuilder` の中だけでテーマを読むと、テーマを切り替えても項目が作り直されず前の色が残るため、外側の `build` で読んだ値を渡す（#317）。例外: ステーションのライブ画面は YouTube の暗色に合わせた固定色 `StationLivePalette`（`lib/features/station/presentation/widgets/station_live_palette.dart`）を使う（#269） |
-| ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
+| ガラス表現・選択ボトムシート | `AppGlass`（`lib/app/ui_glass.dart`、`AppGlass.isLiquidGlass` で分岐）、`showLiquidGlassSheet`（`barrierOpacity`＝背景の暗さ・既定 0.56、`onHeightChanged`＝つまみと下の安全領域を含む高さの通知）、`showLiquidGlassOptionSheet`（単一選択ボトムシート）、`LiquidGlassSheetTitleHeader`（タイトルのみのシート見出し。選択シートと、曲・アーティスト以外でアートワークの無いメニューシート（`titleOnlyHeader: true`）で共用し、区切り線を内包する） |
 | 動き | `AppMotion`（`lib/app/ui_motion.dart` の `fast`／`medium`／`page`、`standard` 曲線）、押下の縮み `TactileScaleTap`、一覧の出現 `StaggeredFadeSlide` |
 | レイアウト判定 | `AppLayout`（`lib/app/app_layout.dart`、横長・中央寄せの判定） |
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
@@ -263,7 +263,7 @@
 | 履歴からの削除・「興味なし」 | `YtmHistoryScope`（`ytm_menu_origin.dart`）、`removeYtmTrackFromHistory`／`markYtmItemNotInterested`（`ytm_item_removal.dart`） |
 | アーティスト・アルバムへ移動 | `goToTrackArtist`／`goToTrackAlbum`（`ytm_track_navigation.dart`） |
 | プレイリストへ追加 | `showAddToPlaylistSheet`（`ytm_playlist_actions.dart`） |
-| 歌詞のタイミング調整欄（曲別・全体） | `LyricsOffsetControl`、数値の書式は `formatSignedOffset`／`formatSignedOffsetMs`（`lib/features/lyrics/presentation/widgets/lyrics_offset_control.dart`） |
+| 歌詞のタイミング調整欄（曲別・全体） | `LyricsOffsetControl`（`compact` は低い画面用の 1 段表示、`enabled: false` は値だけ見せる）。曲別は歌詞設定シートに置かず、行 `lyrics_settings_timing_tile` から歌詞を全展開し、背景を暗くしない下部パネル `showLyricsTimingSheet`（`lib/features/player/presentation/widgets/lyrics_timing_sheet.dart`）で開く（#330）。パネルの高さは `onHeightChanged` から `LyricsView.extraBottomInset`（TV の Unison 提供元表示がある時はその下余白）へ渡し、表示中は `controlsBottomInset` を 0 にする。調整できるかは `canAdjustLyricsTiming`（同期歌詞が読み込み済み）だけで判定する。数値の書式は `formatSignedOffset`／`formatSignedOffsetMs`（`lib/features/lyrics/presentation/widgets/lyrics_offset_control.dart`） |
 | 設定画面の部品 | `SheetHeaderBar`、`SheetCircleButton`、`SettingsGroup`、`SettingsTile`（`sheet_route.dart`） |
 | 再生 | `playerControllerProvider` の `playTrack`／`playQueue`。音源の決定・尺の確定を画面側で個別に補わない |
 | ステーション（ライブ配信） | `stationControllerProvider`（再生・縦スワイプ・閉じる）、`stationCatalogProvider`（一覧）。開くのは `playTrack` 経由（`stationOpenRequestProvider`）。ミニプレイヤーの表示判定は `miniPlayerVisibleProvider`、段数は `miniPlayerCountProvider` |

@@ -29,9 +29,15 @@ class AppMotion {
 }
 
 /// 指追従ドラッグ＋上方向ラバーバンド抵抗＋スプリング復帰付きボトムシートを表示する。
+///
+/// [barrierOpacity] is the darkness of the background while open; 0 keeps the
+/// content behind fully visible. [onHeightChanged] reports the sheet height
+/// after layout, also when only its content changes size.
 Future<T?> showSpringBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
+  double barrierOpacity = 0.56,
+  ValueChanged<double>? onHeightChanged,
 }) {
   return showGeneralDialog<T>(
     context: context,
@@ -40,15 +46,25 @@ Future<T?> showSpringBottomSheet<T>({
     barrierColor: Colors.transparent,
     transitionDuration: Duration.zero,
     pageBuilder: (dialogContext, _, _) {
-      return _SpringBottomSheetRouteContainer(builder: builder);
+      return _SpringBottomSheetRouteContainer(
+        builder: builder,
+        barrierOpacity: barrierOpacity,
+        onHeightChanged: onHeightChanged,
+      );
     },
   );
 }
 
 class _SpringBottomSheetRouteContainer extends StatefulWidget {
-  const _SpringBottomSheetRouteContainer({required this.builder});
+  const _SpringBottomSheetRouteContainer({
+    required this.builder,
+    required this.barrierOpacity,
+    this.onHeightChanged,
+  });
 
   final WidgetBuilder builder;
+  final double barrierOpacity;
+  final ValueChanged<double>? onHeightChanged;
 
   @override
   State<_SpringBottomSheetRouteContainer> createState() =>
@@ -197,7 +213,9 @@ class _SpringBottomSheetRouteContainerState
                 behavior: HitTestBehavior.opaque,
                 onTap: _dismiss,
                 child: ColoredBox(
-                  color: Colors.black.withValues(alpha: 0.56 * progress),
+                  color: Colors.black.withValues(
+                    alpha: widget.barrierOpacity * progress,
+                  ),
                 ),
               );
             },
@@ -232,7 +250,9 @@ class _SpringBottomSheetRouteContainerState
                   onNotification: _handleScrollNotification,
                   child: _MeasureSizeBox(
                     onSize: (size) {
-                      if (size.height > 0) _sheetHeight = size.height;
+                      if (size.height <= 0) return;
+                      _sheetHeight = size.height;
+                      widget.onHeightChanged?.call(size.height);
                     },
                     child: widget.builder(context),
                   ),
@@ -259,8 +279,7 @@ class _MeasureSizeBox extends StatefulWidget {
 class _MeasureSizeBoxState extends State<_MeasureSizeBox> {
   Size? _last;
 
-  @override
-  Widget build(BuildContext context) {
+  void _measureAfterLayout() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final size = context.size;
@@ -269,7 +288,18 @@ class _MeasureSizeBoxState extends State<_MeasureSizeBox> {
         widget.onSize(size);
       }
     });
-    return widget.child;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _measureAfterLayout();
+    return NotificationListener<SizeChangedLayoutNotification>(
+      onNotification: (_) {
+        _measureAfterLayout();
+        return true;
+      },
+      child: SizeChangedLayoutNotifier(child: widget.child),
+    );
   }
 }
 

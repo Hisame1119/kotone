@@ -493,4 +493,68 @@ void main() {
       );
     }
   }
+
+  for (final locale in const ['en', 'ar']) {
+    testWidgets('compact layout fits 560pt with large text ($locale)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(560, 480);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final adjusted = <int>[];
+      Future<void> pump({required bool enabled}) => tester.pumpWidget(
+        MaterialApp(
+          locale: Locale(locale),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: kAppLocalizationsDelegates,
+          theme: buildYtmDarkTheme(accent: AppAccentColorOption.rose),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.3)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => LyricsOffsetControl(
+                keyPrefix: _track,
+                title: context.l10n.playerLyricsTrackOffsetTitle,
+                modeLabel: context.l10n.playerLyricsOffsetModeVideo,
+                compact: true,
+                enabled: enabled,
+                valueMs: -9000,
+                sliderMinMs: -2000,
+                sliderMaxMs: 2000,
+                minMs: -10000,
+                maxMs: 10000,
+                onChanged: adjusted.add,
+                onAdjust: adjusted.add,
+                onReset: () => adjusted.add(0),
+              ),
+            ),
+          ),
+        ),
+      );
+      await pump(enabled: true);
+      await tester.pumpAndSettle();
+      expect(_text(tester, _track, 'value'), '-9000 ms');
+      expect(_part(_track, 'hint'), findsNothing);
+      expect(tester.getSize(_part(_track, 'slider')).width, greaterThan(100));
+      for (final part in const ['minus10', 'plus10', 'reset']) {
+        final size = tester.getSize(_part(_track, part));
+        expect(size.height, greaterThanOrEqualTo(44));
+        expect(size.width, greaterThanOrEqualTo(44));
+        await tester.tap(_part(_track, part));
+      }
+      expect(adjusted, [-10, 10, 0]);
+
+      await pump(enabled: false);
+      await tester.pumpAndSettle();
+      for (final part in const ['minus10', 'plus10', 'reset']) {
+        await tester.tap(_part(_track, part));
+      }
+      expect(_slider(tester, _track).onChanged, isNull);
+      expect(adjusted, hasLength(3));
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
