@@ -3694,5 +3694,9 @@
         "type": "int"
       }
     }
+  },
+  "searchLoadMore": "続きを読み込む",
+  "@searchLoadMore": {
+    "description": "検索結果で自動補完上限に達した後に手動で次ページを読み込むボタン（動詞句）"
   }
 }

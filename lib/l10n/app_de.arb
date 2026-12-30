@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Nur über WLAN herunterladen",
   "settingsSmartDownloadsWifiOnlySubtitle": "Gilt nur für intelligente Downloads. Manuelle Downloads werden nicht eingeschränkt.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf WLAN} other{Intelligente Downloads: {count} Songs warten auf WLAN}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf eine Internetverbindung} other{Intelligente Downloads: {count} Songs warten auf eine Internetverbindung}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf eine Internetverbindung} other{Intelligente Downloads: {count} Songs warten auf eine Internetverbindung}}",
+  "searchLoadMore": "Mehr laden"
 }

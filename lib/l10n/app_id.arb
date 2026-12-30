@@ -924,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Unduh hanya melalui Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Hanya berlaku untuk unduhan pintar. Unduhan manual tidak dibatasi.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Unduhan pintar: {count} lagu menunggu koneksi internet}}",
+  "searchLoadMore": "Muat lebih banyak"
 }
