@@ -388,6 +388,8 @@ pub enum Action {
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
+    /// Remove a song (by video ID) from the account's watch history.
+    RemoveFromHistory(String),
     /// The playlist row a queued song was played from, to take out of that playlist.
     RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
@@ -733,6 +735,12 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    /// Feedback tokens that remove each removable history song (`REMOVE_FROM_HISTORY`).
+    history_remove_tokens: HashMap<String, Vec<String>>,
+    /// History removals currently in flight, to avoid duplicate sends.
+    history_removing: HashSet<String>,
+    /// Recently confirmed history removals (kept for 60s to absorb server propagation lag).
+    recently_removed_history: HashMap<String, std::time::Instant>,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1682,6 +1690,9 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            history_remove_tokens: HashMap::new(),
+            history_removing: HashSet::new(),
+            recently_removed_history: HashMap::new(),
             uploads: None,
             downloads: None,
             downloads_seen: 0,

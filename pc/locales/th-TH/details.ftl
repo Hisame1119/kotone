@@ -29,6 +29,7 @@ backend-rating = เรตติ้งเพลง
 backend-channel-switch = กำลังเปลี่ยนช่อง
 backend-move-playlist = ย้ายเข้าเพลย์ลิสต์
 backend-remove-failed = นำออกจากเพลย์ลิสต์ไม่ได้: { $error }
+backend-remove-history-failed = นำออกจากประวัติไม่ได้: { $error }
 backend-delete-playlist-failed = ลบเพลย์ลิสต์ไม่ได้: { $error }
 backend-delete-upload-failed = ลบ "{ $title }" ไม่ได้: { $error }
 backend-channel-wait-likes = รอให้การถูกใจที่กำลังส่งเสร็จก่อน

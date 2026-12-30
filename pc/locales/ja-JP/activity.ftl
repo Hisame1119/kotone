@@ -9,6 +9,7 @@ status-keeping-awake = 音楽を再生中
 status-removed-queue = 再生キューから削除しました
 status-cleared-queue = 再生キューをクリアしました
 status-removed-playlist = プレイリストから削除しました
+status-removed-history = 履歴から削除しました
 status-not-added-duplicates =
     { $count ->
        *[other] 追加しませんでした。すでに 「{ $title }」 に入っています

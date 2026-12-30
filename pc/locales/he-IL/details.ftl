@@ -29,6 +29,7 @@ backend-rating = דירוג שיר
 backend-channel-switch = מחליפים ערוץ
 backend-move-playlist = העברה בפלייליסט
 backend-remove-failed = ההסרה מהפלייליסט נכשלה: { $error }
+backend-remove-history-failed = ההסרה מההיסטוריה נכשלה: { $error }
 backend-delete-playlist-failed = מחיקת הפלייליסט נכשלה: { $error }
 backend-delete-upload-failed = מחיקת “{ $title }” נכשלה: { $error }
 backend-channel-wait-likes = יש להמתין לסיום הלייקים שנשלחים כעת

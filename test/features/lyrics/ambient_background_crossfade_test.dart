@@ -35,10 +35,11 @@ Widget _app({
   bool paused = true,
   bool lowPower = false,
   bool visible = true,
+  List<Color> palette = const [Colors.red, Colors.blue, Colors.green],
 }) {
   return MaterialApp(
     home: AmbientBackgroundWidget(
-      palette: const [Colors.red, Colors.blue, Colors.green],
+      palette: palette,
       artworkProvider: artwork,
       paused: paused,
       lowPowerMode: lowPower,
@@ -85,11 +86,24 @@ Future<int> _countFrames(WidgetTester tester, int steps) async {
   return frames;
 }
 
-void main() {
-  tearDown(() {
-    AmbientBackgroundWidget.debugFrameIntervalOverride = null;
-  });
+/// アートワークなしでシェーダーの読み込みだけを待つ。
+Future<void> _loadShader(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 100)),
+  );
+  await tester.pump();
+}
 
+Matcher _sameColors(List<Color> colors) =>
+    orderedEquals([for (final c in colors) isSameColorAs(c)]);
+
+/// 静止させる端末と、動かす端末。
+const _phoneAndPc = TargetPlatformVariant({
+  TargetPlatform.iOS,
+  TargetPlatform.windows,
+});
+
+void main() {
   testWidgets('A1: 旧→新テクスチャをクロスフェードし完了後に前を外す', (tester) async {
     final a = Completer<ImageInfo>();
     await tester.pumpWidget(_app(artwork: _ArtworkProvider('a', a)));
@@ -270,13 +284,9 @@ void main() {
     expect(_painter(tester).previousTexture, isNull);
   });
 
-  test('A7: Web の定常間隔だけを間引きネイティブは従来どおり', () {
+  test('A7: 背景の定常間隔は約 30Hz、歌詞の位置同期は Web だけ間引く', () {
     expect(
-      AmbientBackgroundWidget.frameIntervalFor(isWeb: true),
-      const Duration(milliseconds: 100),
-    );
-    expect(
-      AmbientBackgroundWidget.frameIntervalFor(isWeb: false),
+      AmbientBackgroundWidget.frameInterval,
       const Duration(milliseconds: 33),
     );
     Duration lyrics({required bool isWeb, bool lowPower = false}) =>
@@ -345,19 +355,94 @@ void main() {
     );
   });
 
-  testWidgets('A7: Web 間引き設定でも遷移は 33ms 刻みで進む', (tester) async {
-    AmbientBackgroundWidget.debugFrameIntervalOverride = const Duration(
-      milliseconds: 100,
-    );
+  testWidgets('A7: 定常の動きの有無によらず遷移は 33ms 刻みで進み、完了で止まる', (tester) async {
     final a = Completer<ImageInfo>();
-    await tester.pumpWidget(_app(artwork: _ArtworkProvider('a', a)));
+    await tester.pumpWidget(
+      _app(artwork: _ArtworkProvider('a', a), paused: false),
+    );
     await _deliver(tester, a);
     await _settle(tester);
     final b = Completer<ImageInfo>();
-    await tester.pumpWidget(_app(artwork: _ArtworkProvider('b', b)));
+    await tester.pumpWidget(
+      _app(artwork: _ArtworkProvider('b', b), paused: false),
+    );
     await _deliver(tester, b);
     await tester.pump(const Duration(milliseconds: 33));
-    expect(_painter(tester).textureMix, greaterThan(0.0));
+    expect(_painter(tester).textureMix, inExclusiveRange(0.0, 1.0));
     await _settle(tester);
+    expect(_painter(tester).textureMix, 1.0);
+    expect(_painter(tester).previousTexture, isNull);
+    final frames = await _countFrames(tester, 60);
+    if (AmbientBackgroundWidget.hasSteadyMotion) {
+      expect(frames, greaterThan(20));
+    } else {
+      expect(frames, 0);
+    }
+  }, variant: _phoneAndPc);
+
+  testWidgets('#388: 配色の変更も約 0.6 秒で連続に遷移し、完了で止まる', (tester) async {
+    const next = [Colors.yellow, Colors.pink, Colors.cyan];
+    await tester.pumpWidget(_app(paused: false));
+    await _loadShader(tester);
+    await _settle(tester);
+    final from = _painter(tester).palette.first;
+
+    await tester.pumpWidget(_app(paused: false, palette: next));
+    expect(_painter(tester).palette.first, from);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 33));
+    }
+    final mid = _painter(tester).palette.first;
+    expect(mid, isNot(from));
+    expect(mid, isNot(next.first));
+    await _settle(tester);
+    expect(_painter(tester).palette, _sameColors(next));
+    if (!AmbientBackgroundWidget.hasSteadyMotion) {
+      expect(await _countFrames(tester, 60), 0);
+    }
+  }, variant: _phoneAndPc);
+
+  testWidgets('#388: 一時停止・省電力では配色を即時に反映し遷移を動かさない', (tester) async {
+    const next = [Colors.yellow, Colors.pink, Colors.cyan];
+    await tester.pumpWidget(_app());
+    await _loadShader(tester);
+    await _settle(tester);
+    await tester.pumpWidget(_app(palette: next));
+    expect(_painter(tester).palette, _sameColors(next));
+    expect(await _countFrames(tester, 60), 0);
+
+    // 遷移の途中で省電力へ切り替えても、その場で完了して止まる。
+    await tester.pumpWidget(_app(paused: false));
+    await tester.pump(const Duration(milliseconds: 33));
+    await tester.pumpWidget(_app(paused: false, lowPower: true));
+    expect(
+      _painter(tester).palette,
+      _sameColors(const [Colors.red, Colors.blue, Colors.green]),
+    );
+    expect(await _countFrames(tester, 60), 0);
   });
+
+  testWidgets('#388: シェーダーは 1 個を使い回す', (tester) async {
+    final a = Completer<ImageInfo>();
+    await tester.pumpWidget(
+      _app(artwork: _ArtworkProvider('a', a), paused: false),
+    );
+    await _deliver(tester, a);
+    final shader = _painter(tester).shader;
+    await _settle(tester);
+    expect(_painter(tester).shader, same(shader));
+
+    // 曲の切替・一時停止・省電力・非表示のあとも作り直さず、破棄もしない。
+    final b = Completer<ImageInfo>();
+    final artB = _ArtworkProvider('b', b);
+    await tester.pumpWidget(_app(artwork: artB, paused: false));
+    await _deliver(tester, b);
+    await _settle(tester);
+    await tester.pumpWidget(_app(artwork: artB, lowPower: true));
+    await tester.pumpWidget(_app(artwork: artB, visible: false));
+    await tester.pumpWidget(_app(artwork: artB, paused: false));
+    await _settle(tester);
+    expect(_painter(tester).shader, same(shader));
+    expect(shader.debugDisposed, isFalse);
+  }, variant: _phoneAndPc);
 }

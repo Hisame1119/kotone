@@ -29,6 +29,7 @@ backend-rating = Avaliação de faixa
 backend-channel-switch = A mudar de canal
 backend-move-playlist = Mover na lista de reprodução
 backend-remove-failed = Não foi possível remover da lista de reprodução: { $error }
+backend-remove-history-failed = Não foi possível remover do histórico: { $error }
 backend-delete-playlist-failed = Não foi possível eliminar a lista de reprodução: { $error }
 backend-delete-upload-failed = Não foi possível eliminar «{ $title }»: { $error }
 backend-channel-wait-likes = Espera até os gostos em curso terminarem
