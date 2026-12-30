@@ -37,6 +37,7 @@ ui-add-queue = Thêm vào hàng đợi
 ui-remove-queue = Xóa khỏi hàng đợi
 ui-add-playlist = Thêm vào danh sách phát
 ui-remove-playlist = Xóa khỏi danh sách phát
+ui-remove-history = Xóa khỏi nhật ký
 ui-save-library = Lưu vào thư viện
 ui-remove-library = Xóa khỏi thư viện
 ui-like = Thích

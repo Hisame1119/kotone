@@ -37,6 +37,7 @@ ui-add-queue = Aggiungi alla coda
 ui-remove-queue = Rimuovi dalla coda
 ui-add-playlist = Aggiungi alla playlist
 ui-remove-playlist = Rimuovi dalla playlist
+ui-remove-history = Rimuovi dalla cronologia
 ui-save-library = Salva nella raccolta
 ui-remove-library = Rimuovi dalla raccolta
 ui-like = Mi piace

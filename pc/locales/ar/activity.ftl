@@ -9,6 +9,7 @@ status-keeping-awake = تشغيل الموسيقى
 status-removed-queue = تمت إزالته من قائمة الانتظار
 status-cleared-queue = تم مسح قائمة الانتظار
 status-removed-playlist = تمت الإزالة من قائمة التشغيل
+status-removed-history = تمت الإزالة من السجل
 status-not-added-duplicates =
     { $count ->
         [zero] لم تُضف أي أغنية: بعضها موجود بالفعل في «{ $title }»

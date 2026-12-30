@@ -37,6 +37,7 @@ ui-add-queue = Adicionar à fila
 ui-remove-queue = Remover da fila
 ui-add-playlist = Adicionar à playlist
 ui-remove-playlist = Remover da playlist
+ui-remove-history = Remover do histórico
 ui-save-library = Salvar na biblioteca
 ui-remove-library = Remover da biblioteca
 ui-like = Curtir

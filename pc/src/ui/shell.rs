@@ -3912,7 +3912,7 @@ fn player_bar_mode(app: &mut App, ui: &mut Ui, now: f64, mode: BarMode) {
 
 /// The playing song's menu in the player bar, with Now playing's sleep timer row too.
 fn bar_song_menu(app: &mut App, ui: &mut Ui, t: &crate::model::Track, liked: bool, remove: Option<&widgets::PlaylistRemove>) {
-    widgets::song_menu(ui, t, None, liked, remove, None, &mut app.actions);
+    widgets::song_menu(ui, t, None, liked, remove, None, false, &mut app.actions);
     // Not in a jam: pausing would pause everyone in it.
     if !app.jam.active() {
         widgets::menu_divider(ui);

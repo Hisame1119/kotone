@@ -9,6 +9,7 @@ status-keeping-awake = Memutar musik
 status-removed-queue = Dihapus dari antrean
 status-cleared-queue = Antrean dikosongkan
 status-removed-playlist = Dihapus dari playlist
+status-removed-history = Dihapus dari riwayat
 status-not-added-duplicates = { $count ->
    *[other] Tidak ditambahkan: sudah ada di “{ $title }”
 }
