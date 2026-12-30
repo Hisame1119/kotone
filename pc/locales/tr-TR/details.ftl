@@ -29,6 +29,7 @@ backend-rating = Şarkı derecelendirmesi
 backend-channel-switch = Kanal değiştiriliyor
 backend-move-playlist = Çalma listesinde taşı
 backend-remove-failed = Çalma listesinden kaldırılamadı: { $error }
+backend-remove-history-failed = Geçmişten kaldırılamadı: { $error }
 backend-delete-playlist-failed = Çalma listesi silinemedi: { $error }
 backend-delete-upload-failed = "{ $title }" silinemedi: { $error }
 backend-channel-wait-likes = Giden beğeniler bitene kadar bekleyin

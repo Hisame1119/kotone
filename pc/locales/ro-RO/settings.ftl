@@ -343,7 +343,7 @@ settings-pill-mini-player-desc = Experimental. O bară compactă în formă de c
 settings-pill-mini-player-desc-needs-opengl = Experimental. O bară compactă în formă de capsulă care afișează comenzile când treci cu mouse-ul peste ea. Necesită OpenGL și nu funcționează cu Vulkan.
 settings-mini-player = Miniplayer
 settings-auto-mini-player = Activează miniplayerul când fereastra devine inactivă
-settings-auto-mini-player-desc = Când treci la altă aplicație, fereastra devine miniplayer. Când revii la ytm-rs, se restabilește fereastra completă. Un clic pe miniplayer îl păstrează deschis.
+settings-auto-mini-player-desc = Când treci la altă aplicație, fereastra devine miniplayer. Când revii la Kotone, se restabilește fereastra completă. Un clic pe miniplayer îl păstrează deschis.
 settings-pill-mini-player = Miniplayer în formă de capsulă
 settings-mini-autohide = Ascunde automat comenzile
 settings-mini-swipe = Glisează spre un colț
@@ -381,9 +381,6 @@ settings-app-icon-named = Pictograma aplicației: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -438,7 +435,7 @@ settings-media-controls = Comenzi multimedia
 settings-media-controls-desc = Arată piesa în comenzile multimedia ale sistemului, de exemplu în panoul afișat de Windows la apăsarea tastelor multimedia și de volum. Dacă dezactivezi opțiunea, tastele multimedia nu mai controlează aplicația.
 settings-close-to-tray-restart-desc = Pe Wayland, ascunderea în zona de notificare și restabilirea ferestrei sunt disponibile după repornire. Până atunci, × minimizează fereastra.
 settings-title-bar = Bară de titlu
-settings-title-bar-desc = Alege cine desenează bara de titlu și butoanele ferestrei. Modul Automat le folosește pe cele din ytm-rs când mediul desktop nu le oferă (GNOME pe Wayland).
+settings-title-bar-desc = Alege cine desenează bara de titlu și butoanele ferestrei. Modul Automat le folosește pe cele din Kotone când mediul desktop nu le oferă (GNOME pe Wayland).
 settings-title-bar-restart-desc = Bara de titlu se schimbă la următoarea pornire.
 settings-collapse-sidebar = Restrânge bara laterală
 settings-collapse-sidebar-desc = Arată doar pictogramele în bara laterală pentru ferestre înguste. Butonul de meniu de sus face același lucru.
@@ -505,11 +502,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Folosește setările Windows
 settings-proxy-use-system-system = Folosește setările sistemului
 settings-proxy-off = Fără proxy
-settings-proxy-desc = Trimite printr-un proxy toate solicitările ytm-rs, inclusiv cele pentru piese, versuri, conectare și „Ascultați împreună”.
+settings-proxy-desc = Trimite printr-un proxy toate solicitările Kotone, inclusiv cele pentru piese, versuri, conectare și „Ascultați împreună”.
 settings-proxy-windows-uses = Windows este configurat să folosească { $proxy }.
-settings-proxy-windows-none = Windows nu are un proxy configurat, așa că ytm-rs se conectează direct.
+settings-proxy-windows-none = Windows nu are un proxy configurat, așa că Kotone se conectează direct.
 settings-proxy-environment-sets = Variabilele de mediu indică { $proxy }.
-settings-proxy-environment-none = Nici HTTPS_PROXY, nici ALL_PROXY nu sunt definite, așa că ytm-rs se conectează direct.
+settings-proxy-environment-none = Nici HTTPS_PROXY, nici ALL_PROXY nu sunt definite, așa că Kotone se conectează direct.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy de sistem
 settings-proxy-address = Adresă proxy
@@ -591,7 +588,7 @@ settings-updates-dev-build = Actualizările sunt disponibile doar în aplicația
 settings-checking-for-updates = Se caută actualizări…
 settings-up-to-date = Folosești cea mai recentă versiune ({ $version }).
 settings-update-downloading = Se descarcă { $version }… { $percent }%
-settings-update-ready = Versiunea { $version } este pregătită. Se va instala când închizi ytm-rs.
+settings-update-ready = Versiunea { $version } este pregătită. Se va instala când închizi Kotone.
 settings-update-available = A apărut versiunea { $version }. { $step }
 settings-update-failed = Nu s-au putut căuta actualizări: { $error }
 settings-update-rate-limited = { RO_PLURAL($minutes) ->
@@ -611,7 +608,7 @@ settings-restart-to-update = Repornește pentru actualizare
 settings-download = Descarcă
 settings-check-now = Verifică acum
 settings-another-copy = Altă instalare
-settings-another-copy-desc = ytm-rs este instalat și din { $kind }. Pentru a elimina acea copie, rulează { $cmd }
+settings-another-copy-desc = Kotone este instalat și din { $kind }. Pentru a elimina acea copie, rulează { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = pachetul .deb
 settings-another-copy-arch = pachetul Arch
@@ -626,7 +623,7 @@ settings-copy = Copiază
 settings-copy-version-tip = Dublu clic pentru a copia versiunea
 settings-version-copied = Versiune copiată
 settings-log-files = Fișiere jurnal
-settings-log-files-desc = Fișierele ytm-rs.log din sesiunea curentă și ytm-rs.prev.log din cea anterioară, pe care le poți atașa la raportarea unei erori.
+settings-log-files-desc = Fișierele kotone.log din sesiunea curentă și kotone.prev.log din cea anterioară, pe care le poți atașa la raportarea unei erori.
 settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou și Better Lyrics TTML
 settings-about-themes-credit = Aspectul Kotone se bazează pe tema Dynamic Background din magazinul de teme Better Lyrics (de chengggit)
 settings-background = Fundal

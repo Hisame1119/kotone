@@ -29,6 +29,7 @@ backend-rating = 曲の評価
 backend-channel-switch = チャンネルの切り替え
 backend-move-playlist = プレイリスト内の移動
 backend-remove-failed = プレイリストから削除できませんでした: { $error }
+backend-remove-history-failed = 履歴から削除できませんでした: { $error }
 backend-delete-playlist-failed = プレイリストを削除できませんでした: { $error }
 backend-delete-upload-failed = 「{ $title }」を削除できませんでした: { $error }
 backend-channel-wait-likes = 送信中の高評価が終わるまで待ってください

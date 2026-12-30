@@ -1,0 +1,18 @@
+name = "kotone-jam-relay"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+routes = [
+  { pattern = "kotone-jam.hisameria.com", custom_domain = true }
+]
+
+[observability]
+enabled = false
+
+[durable_objects]
+bindings = [
+  { name = "JAM_ROOMS", class_name = "JamRoomDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["JamRoomDO"]

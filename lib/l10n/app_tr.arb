@@ -330,7 +330,10 @@
   "playerLyricsReported": "Bildirildi",
   "playerLyricsTrackSection": "Bu şarkı",
   "playerLyricsTrackOffsetTitle": "Bu şarkı için zamanlama kayması",
+  "playerLyricsOffsetModeSong": "Ayarlanan: Şarkı",
+  "playerLyricsOffsetModeVideo": "Ayarlanan: Video",
   "playerLyricsOffsetSummary": "Genel {global} ms + bu şarkı {track} ms = toplam {total} ms",
+  "playerLyricsVideoOffsetSummary": "Genel {global} ms + bu video {track} ms = toplam {total} ms",
   "playerLyricsSourceDetail": "Kaynak: {source} ({sync})",
   "playerLyricsFromCache": "Cihaz önbelleği",
   "playerLyricsFromOnline": "Çevrimiçi alındı",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Yalnızca Wi-Fi üzerinden indir",
   "settingsSmartDownloadsWifiOnlySubtitle": "Yalnızca akıllı indirmeler için geçerlidir. Manuel indirmeler kısıtlanmaz.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı Wi-Fi bağlantısı bekliyor}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor} other{Akıllı indirmeler: {count} şarkı internet bağlantısı bekliyor}}",
+  "explicitBadgeLabel": "Müstehcen",
+  "searchLoadMore": "Daha fazla yükle"
 }

@@ -9,6 +9,7 @@ status-keeping-awake = กำลังเล่นเพลง
 status-removed-queue = ลบออกจากคิว
 status-cleared-queue = ล้างคิวแล้ว
 status-removed-playlist = ลบออกจากเพลย์ลิสต์
+status-removed-history = ลบออกจากประวัติแล้ว
 status-not-added-duplicates =
     { $count ->
        *[other] ไม่ได้เพิ่ม: มีอยู่แล้วใน "{ $title }"

@@ -179,7 +179,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = מהירות ואפקטים
-settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של ytm-rs.
+settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של Kotone.
 settings-speed = מהירות
 settings-keep-pitch = שמירה על גובה הצליל
 settings-keep-pitch-desc = מהר או לאט יותר בלי להישמע גבוה או נמוך יותר. כשהאפשרות כבויה, גובה הצליל משתנה עם המהירות, כמו באקדח תקליטים.
@@ -350,9 +350,6 @@ settings-app-icon-named = סמל האפליקציה: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -402,7 +399,7 @@ settings-song-notifications-unavailable = דורש את האפליקציה המ�
 settings-song-notifications = התראות שירים
 settings-close-to-tray-restart-desc = ב-Wayland החלון יכול להיעלם רק למגש המערכת ולחזור אחרי הפעלה מחדש. עד אז × ממזער אותו.
 settings-title-bar = שורת כותרת
-settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של ytm-rs כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
+settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של Kotone כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
 settings-title-bar-restart-desc = שורת הכותרת תשתנה מההפעלה הבאה.
 settings-collapse-sidebar = כיווץ סרגל הצד
 settings-collapse-sidebar-desc = מציג רק סמלים בסרגל הצד, לחלונות צרים. כפתור התפריט שבראשו עושה אותו דבר.
@@ -457,11 +454,11 @@ settings-proxy = פרוקסי
 settings-proxy-use-system = שימוש בהגדרות Windows
 settings-proxy-use-system-system = שימוש בהגדרות המערכת
 settings-proxy-off = ללא פרוקסי
-settings-proxy-desc = שליחת כל מה ש-ytm-rs מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
+settings-proxy-desc = שליחת כל מה ש-Kotone מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
 settings-proxy-windows-uses = Windows מוגדר להשתמש ב-{ $proxy }.
-settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן Kotone מתחבר ישירות.
 settings-proxy-environment-sets = הסביבה מגדירה את { $proxy }.
-settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן Kotone מתחבר ישירות.
 settings-windows-proxy = פרוקסי של Windows
 settings-system-proxy = פרוקסי של המערכת
 settings-proxy-address = כתובת פרוקסי
@@ -539,7 +536,7 @@ settings-updates-dev-build = עדכונים עובדים רק באפליקציה
 settings-checking-for-updates = בודק עדכונים…
 settings-up-to-date = הגרסה שלך עדכנית ({ $version }).
 settings-update-downloading = מוריד את { $version }… { $percent }%
-settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את ytm-rs.
+settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את Kotone.
 settings-update-available = גרסה { $version } זמינה. { $step }
 settings-update-failed = לא ניתן לבדוק עדכונים: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -559,7 +556,7 @@ settings-restart-to-update = הפעלה מחדש לעדכון
 settings-download = הורדה
 settings-check-now = בדיקה עכשיו
 settings-another-copy = עותק נוסף
-settings-another-copy-desc = ytm-rs מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
+settings-another-copy-desc = Kotone מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = ה-.deb
 settings-another-copy-arch = חבילת Arch
@@ -574,7 +571,7 @@ settings-copy = העתקה
 settings-copy-version-tip = לחיצה כפולה להעתקת הגרסה
 settings-version-copied = הגרסה הועתקה
 settings-log-files = קובצי יומן
-settings-log-files-desc = ytm-rs.log של ההפעלה הזו ו-ytm-rs.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
+settings-log-files-desc = kotone.log של ההפעלה הזו ו-kotone.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ו-Better Lyrics TTML
 settings-about-themes-credit = המראה של Kotone מבוסס על ערכת הנושא Dynamic Background מחנות ערכות הנושא של Better Lyrics (מאת chengggit)
 settings-background = רקע

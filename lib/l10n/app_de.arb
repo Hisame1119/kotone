@@ -330,7 +330,10 @@
   "playerLyricsReported": "Gemeldet",
   "playerLyricsTrackSection": "Dieser Song",
   "playerLyricsTrackOffsetTitle": "Zeitversatz für diesen Song",
+  "playerLyricsOffsetModeSong": "Anpassung: Song",
+  "playerLyricsOffsetModeVideo": "Anpassung: Video",
   "playerLyricsOffsetSummary": "Global {global} ms + dieser Song {track} ms = gesamt {total} ms",
+  "playerLyricsVideoOffsetSummary": "Global {global} ms + dieses Video {track} ms = gesamt {total} ms",
   "playerLyricsSourceDetail": "Quelle: {source} ({sync})",
   "playerLyricsFromCache": "Geräte-Cache",
   "playerLyricsFromOnline": "Online abgerufen",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Nur über WLAN herunterladen",
   "settingsSmartDownloadsWifiOnlySubtitle": "Gilt nur für intelligente Downloads. Manuelle Downloads werden nicht eingeschränkt.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf WLAN} other{Intelligente Downloads: {count} Songs warten auf WLAN}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf eine Internetverbindung} other{Intelligente Downloads: {count} Songs warten auf eine Internetverbindung}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Intelligente Downloads: {count} Song wartet auf eine Internetverbindung} other{Intelligente Downloads: {count} Songs warten auf eine Internetverbindung}}",
+  "explicitBadgeLabel": "Explizit",
+  "searchLoadMore": "Mehr laden"
 }
