@@ -2421,4 +2421,107 @@ void main() {
       expect(find.byKey(const Key('mock_video_surface')), findsNothing);
     },
   );
+
+  group('separate video lyrics timing (#392)', () {
+    test('hasSeparateVideoLyricsTiming and usesVideoLyricsTiming follow paired video playback only', () async {
+      final ctrl = container.read(playerControllerProvider.notifier);
+      await ctrl.setVideoSurfaceVisible(true);
+
+      // Paired track: split enabled; video timing active only on video backend.
+      await ctrl.playTrack(songTrack, queue: const [songTrack]);
+      await _pumpMicrotasks();
+      var state = container.read(playerControllerProvider);
+      expect(state.hasSeparateVideoLyricsTiming, isTrue);
+      expect(state.usesVideoLyricsTiming, isFalse);
+
+      await ctrl.setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.hasSeparateVideoLyricsTiming, isTrue);
+      expect(state.usesVideoLyricsTiming, isTrue);
+      expect(state.activeVideoLyricsOffsetMs, -10000);
+
+      // Suspending for a station (or cast handoff) stops video backend -> song timing.
+      await ctrl.suspendForStation();
+      await _pumpMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.hasSeparateVideoLyricsTiming, isTrue);
+      expect(state.usesVideoLyricsTiming, isFalse);
+
+      // Video-only track keeps one stream across thumbnail/video -> never splits.
+      await ctrl.playTrack(ugcTrack, queue: const [ugcTrack]);
+      await _pumpMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.currentPairing?.kind, YtmTrackMediaKind.videoOnly);
+      expect(state.isUsingVideoBackend, isTrue);
+      expect(state.hasSeparateVideoLyricsTiming, isFalse);
+      expect(state.usesVideoLyricsTiming, isFalse);
+
+      // Song-only track never splits.
+      const songOnlyTrack = YtmTrack(
+        videoId: 'song_only_01',
+        title: 'Acoustic',
+        artist: 'Artist Two',
+        durationSeconds: 180,
+        itemType: YtmItemType.song,
+        musicVideoType: YtmMusicVideoType.atv,
+      );
+      await ctrl.playTrack(songOnlyTrack, queue: const [songOnlyTrack]);
+      await _pumpMicrotasks();
+      state = container.read(playerControllerProvider);
+      expect(state.currentPairing?.kind, YtmTrackMediaKind.songOnly);
+      expect(state.hasSeparateVideoLyricsTiming, isFalse);
+      expect(state.usesVideoLyricsTiming, isFalse);
+    });
+
+    test('paired track keeps canonical ATV key for song/video offsets across hide/unhide reloads', () async {
+      SharedPreferences.setMockInitialValues({
+        'lyrics_offset_ms::${songTrack.videoId}': 250,
+        'lyrics_video_offset_ms::${songTrack.videoId}': -600,
+      });
+      final ctrl = container.read(playerControllerProvider.notifier);
+      await ctrl.setVideoSurfaceVisible(true);
+
+      // Start playback from the OMV track; pairing resolves to canonical ATV.
+      await ctrl.playTrack(mvTrack, queue: const [mvTrack]);
+      await _pumpMicrotasks(12);
+      expect(
+        container.read(playerControllerProvider).canonicalCurrentTrack?.videoId,
+        songTrack.videoId,
+      );
+      expect(
+        container.read(lyricsSettingsProvider).activeTrackKey,
+        songTrack.videoId,
+      );
+      expect(container.read(lyricsSettingsProvider).offsetMs, 250);
+      expect(container.read(lyricsSettingsProvider).videoOffsetMs, -600);
+
+      // Hide current non-Unison lyrics, then restore via unhideAndRestoreLyrics.
+      final hidden = await ctrl.hideCurrentNonUnisonLyrics();
+      expect(hidden.hiddenEntry, isNotNull);
+      final restored = await ctrl.unhideAndRestoreLyrics(hidden.hiddenEntry!);
+      expect(restored, isTrue);
+      await _pumpMicrotasks(8);
+
+      expect(
+        container.read(lyricsSettingsProvider).activeTrackKey,
+        songTrack.videoId,
+      );
+      expect(container.read(lyricsSettingsProvider).offsetMs, 250);
+      expect(container.read(lyricsSettingsProvider).videoOffsetMs, -600);
+
+      // Same check for clearAllHiddenLyrics.
+      final hidden2 = await ctrl.hideCurrentNonUnisonLyrics();
+      expect(hidden2.hiddenEntry, isNotNull);
+      await ctrl.clearAllHiddenLyrics();
+      await _pumpMicrotasks(8);
+
+      expect(
+        container.read(lyricsSettingsProvider).activeTrackKey,
+        songTrack.videoId,
+      );
+      expect(container.read(lyricsSettingsProvider).offsetMs, 250);
+      expect(container.read(lyricsSettingsProvider).videoOffsetMs, -600);
+    });
+  });
 }

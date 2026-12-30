@@ -191,6 +191,19 @@ class PlayerQueueState {
   /// Whether the current track can switch between song/thumbnail and video mode.
   bool get canSwitchToVideo => currentPairing?.canSwitchToVideo ?? false;
 
+  /// Whether per-track lyrics timing is split into song and video modes
+  /// (paired tracks that have distinct song and video streams).
+  bool get hasSeparateVideoLyricsTiming =>
+      currentPairing?.kind == YtmTrackMediaKind.paired;
+
+  /// Whether the video-specific per-track lyrics timing applies right now.
+  ///
+  /// True only for paired tracks while the video backend is actively playing
+  /// (not during song mode, TV cast, offline audio fallback, or video-only
+  /// tracks that keep one stream across thumbnail/video toggles).
+  bool get usesVideoLyricsTiming =>
+      hasSeparateVideoLyricsTiming && isUsingVideoBackend;
+
   /// Lyrics offset adjustment applied while playing a paired music video.
   int get activeVideoLyricsOffsetMs =>
       (isUsingVideoBackend && currentPairing != null)
