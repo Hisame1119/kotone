@@ -20,9 +20,20 @@ Future<int> _countFrames(WidgetTester tester, int steps) async {
   return frames;
 }
 
+/// 定常の動きを付ける端末と、静止させる端末（`flutter test` の既定は android）。
+const _desktop = TargetPlatformVariant({
+  TargetPlatform.windows,
+  TargetPlatform.macOS,
+  TargetPlatform.linux,
+});
+const _mobile = TargetPlatformVariant({
+  TargetPlatform.iOS,
+  TargetPlatform.android,
+});
+
 void main() {
   group('アンビエント背景の間引き', () {
-    testWidgets('再生中でも約 30Hz までに抑える', (tester) async {
+    testWidgets('PC では再生中に約 30Hz で動く', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: AmbientBackgroundWidget(
@@ -38,8 +49,23 @@ void main() {
       // 2 秒ぶん（120 ステップ）で目標 60 フレーム以下（対策前は 120）。
       final frames = await _countFrames(tester, 120);
       expect(frames, lessThanOrEqualTo(65));
-      expect(frames, greaterThan(30));
-    });
+      expect(frames, greaterThan(50));
+    }, variant: _desktop);
+
+    testWidgets('スマホでは再生中でも定常フレームが発生しない', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: AmbientBackgroundWidget(
+            palette: [Colors.red, Colors.blue, Colors.green],
+          ),
+        ),
+      );
+      await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 33));
+      }
+      expect(await _countFrames(tester, 120), 0);
+    }, variant: _mobile);
 
     testWidgets('一時停止中はフレーム描画が発生しない', (tester) async {
       await tester.pumpWidget(
@@ -56,7 +82,7 @@ void main() {
       }
       final frames = await _countFrames(tester, 120);
       expect(frames, 0);
-    });
+    }, variant: _desktop);
 
     testWidgets('省電力時はフレーム描画が発生しない', (tester) async {
       await tester.pumpWidget(
@@ -73,7 +99,7 @@ void main() {
       }
       final frames = await _countFrames(tester, 120);
       expect(frames, 0);
-    });
+    }, variant: _desktop);
 
     testWidgets('一時停止から再生へ戻ると更新が再開する', (tester) async {
       Widget app({required bool paused}) => MaterialApp(
@@ -91,7 +117,7 @@ void main() {
       await tester.pumpWidget(app(paused: false));
       await tester.pump();
       expect(await _countFrames(tester, 60), greaterThan(10));
-    });
+    }, variant: _desktop);
 
     testWidgets('バックグラウンドでは止まり、前面に戻ると再開する', (tester) async {
       await tester.pumpWidget(
@@ -119,7 +145,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(await _countFrames(tester, 60), greaterThan(10));
-    });
+    }, variant: _desktop);
   });
 
   group('ガラスの BackdropFilter', () {

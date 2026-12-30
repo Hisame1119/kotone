@@ -101,12 +101,20 @@ ship with the lyrics themselves need no sending.
   Spotify**, to read the playlists you pick. Your Spotify sign-in stays
   on your PC. The transfer also downloads a public file from
   `code.thetadev.de` that it needs to read from Spotify.
-- **Listen together** relay (`ytm-rs-jam.grapedjuice.workers.dev`, run on
-  Cloudflare), only while you are in a room, receives the room code, the
-  name you show in the room, the queue, and the play state. No audio and
-  no account details go through it. Room data is deleted when the room
-  ends. The relay counts rooms and how many people are in each, with no
-  names.
+- **Listen together** relay (`kotone-jam.hisameria.com`, run on
+  Cloudflare Workers and Durable Objects with Worker observability logging
+  disabled), only while you are in a room or open an invitation page,
+  receives the room code, the display name you choose for the room, the
+  member list, the queue metadata, the play state and position, and guest
+  requests. No audio and no account details go through it. As the network
+  edge, Cloudflare sees your IP address and the WebSocket connection URL
+  (which includes the room code and display name as query parameters), and
+  the relay keeps transient per-isolate in-memory IP rate-limit counters
+  (never persisted). Room data is held strictly in memory (never written to
+  persistent storage), deleted immediately when the host ends the room,
+  kept for at most 3 minutes (best-effort) if everyone disconnects so you
+  can reconnect, and ended automatically after 6 hours without room
+  activity. The relay does not store analytics or room counts.
 - **GitHub** (`github.com`, `api.github.com`): update checks are **on by
   default** (you can turn them off in **Settings › About › Updates**), and
   updates are downloaded from GitHub.

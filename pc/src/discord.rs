@@ -762,7 +762,7 @@ mod tests {
     fn jam_button_only_in_a_room() {
         let prefs = Prefs { buttons: [Page::Jam, Page::None], ..Prefs::default() };
         assert!(Card::new(&song(), &prefs).buttons.is_empty());
-        let link = "https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234";
+        let link = "https://kotone-jam.hisameria.com/jam/?c=ABC234";
         let c = Card::new(&Presence { jam: Some(link.into()), ..song() }, &prefs);
         assert_eq!(c.buttons, vec![("Listen together", link.to_owned())]);
     }

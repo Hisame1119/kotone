@@ -66,6 +66,7 @@ void main() {
       'smart_download_settings_v1': '{}',
       'downloads_standalone_track_ids_v1': '[]',
       'lyrics_offset_ms::v1': 200,
+      'lyrics_video_offset_ms::v1': -350,
       'update_dismissed_build': 132,
       'update_last_seen_build': 132,
       'unison_private_key_secret': 'SUPER_SECRET',

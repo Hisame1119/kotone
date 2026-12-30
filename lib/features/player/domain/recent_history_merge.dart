@@ -17,18 +17,23 @@ const int maxMergedRecentTracks = 50;
 ///   反映待ちとして先頭に重ね、それより古ければ表示しない（別の ID で
 ///   公式に載った曲が先頭に居座らないように）。
 /// - 先頭に重ねる曲は再生時刻の新しい順。重複は先に出た方を残す。
+///
+/// With [recordingEnabled] off, plays on this device never reach the official
+/// history, so all of [local] (already newest first) goes before it.
 List<YtmTrack> mergeRecentTracks({
   required List<YtmTrack> local,
   required Map<String, int> playedAtMs,
   required List<YtmTrack>? remote,
   required int nowMs,
   int? remoteFetchedAtMs,
+  bool recordingEnabled = true,
   Duration pendingWindow = recentHistoryPendingWindow,
   int limit = maxMergedRecentTracks,
 }) {
   if (remote == null) {
     return local.take(limit).toList(growable: false);
   }
+  if (!recordingEnabled) return _joinUnique([...local, ...remote], limit);
   final remoteIds = {for (final t in remote) t.videoId};
   final windowStart = nowMs - pendingWindow.inMilliseconds;
   final pending = <({YtmTrack track, int at, int order})>[];
@@ -48,9 +53,14 @@ List<YtmTrack> mergeRecentTracks({
     return byTime != 0 ? byTime : a.order.compareTo(b.order);
   });
 
+  return _joinUnique([for (final p in pending) p.track, ...remote], limit);
+}
+
+/// Keeps the first entry of each song, up to [limit].
+List<YtmTrack> _joinUnique(List<YtmTrack> tracks, int limit) {
   final seen = <String>{};
   final merged = <YtmTrack>[];
-  for (final track in [for (final p in pending) p.track, ...remote]) {
+  for (final track in tracks) {
     if (!seen.add(track.videoId)) continue;
     merged.add(track);
     if (merged.length >= limit) break;

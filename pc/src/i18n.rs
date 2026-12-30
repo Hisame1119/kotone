@@ -327,6 +327,13 @@ macro_rules! tr {
     };
 }
 
+/// The message `id` in every language the app offers, for checking that it fits.
+#[cfg(test)]
+pub(crate) fn in_every_language(id: &str, args: &[(&'static str, &str)]) -> Vec<String> {
+    let args: FluentArgs = args.iter().map(|(k, v)| (*k, FluentValue::from(*v))).collect();
+    LANGUAGES.iter().map(|language| lookup(language.locale, id, Some(&args))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,5 +561,30 @@ mod tests {
         let p = pseudo("Keep on top");
         assert!(p.starts_with('[') && p.ends_with(']') && p.chars().count() > "Keep on top".len() + 4, "{p}");
         assert!(!p.contains('K'));
+    }
+
+    #[test]
+    fn history_removal_keys_exist_in_every_locale() {
+        let keys = ["ui-remove-history", "status-removed-history", "backend-remove-history-failed"];
+        for language in LANGUAGES {
+            let lang = language.locale;
+            let ids = defined_ids(lang);
+            let b = bundle(lang).unwrap_or_else(|| panic!("missing bundle for {lang}"));
+            for key in keys {
+                assert!(ids.iter().any(|id| id == key), "{lang}: missing {key}");
+                let pattern = b.get_message(key).and_then(|m| m.value()).unwrap_or_else(|| panic!("{lang}: missing pattern for {key}"));
+                let mut args = FluentArgs::new();
+                if key == "backend-remove-history-failed" {
+                    args.set("error", "boom");
+                }
+                let mut errors = Vec::new();
+                let formatted = b.format_pattern(pattern, Some(&args), &mut errors);
+                assert!(errors.is_empty(), "{lang}: {key} format errors: {errors:?}");
+                assert!(!formatted.trim().is_empty(), "{lang}: {key} formatted empty");
+                if key == "backend-remove-history-failed" {
+                    assert!(formatted.contains("boom"), "{lang}: {key} missing error placeholder");
+                }
+            }
+        }
     }
 }
