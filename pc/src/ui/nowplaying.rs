@@ -462,17 +462,21 @@ fn title_paint_mode(title_w: f32, view_w: f32, was_rolling: bool, wrap_reserved:
     }
 }
 
-/// Whether a rolling title may ask for the next frame: never while the
-/// window is hidden or minimised.
-fn marquee_repaint(rolling: bool, hidden: bool) -> bool {
-    rolling && !hidden
+/// Whether a rolling title may ask for the next frame: never while
+/// playback is paused or the window is hidden or minimised.
+fn marquee_repaint(rolling: bool, playing: bool, hidden: bool) -> bool {
+    rolling && playing && !hidden
 }
 
 #[derive(Clone, Debug)]
 struct MarqueeState {
     track_id: String,
     start: f64,
+    /// The title overflows and takes the one-line roll; kept while paused,
+    /// as the width hysteresis goes by it.
     rolling: bool,
+    /// The roll is advancing: rolling while playback runs.
+    moving: bool,
 }
 
 /// Paint the main-player title in `rect` as one line, rolling forever
@@ -480,25 +484,28 @@ struct MarqueeState {
 /// margin overflow wraps into its reserved height (`wrap_reserved`),
 /// so the caller falls back to the wrapped title. The phase survives
 /// width/font changes; a song change or a fresh roll restarts at the
-/// head stop.
+/// head stop. While paused the title stands still at its head on the same
+/// one line, and resuming restarts at the head stop.
 #[allow(clippy::too_many_arguments)]
-fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, hidden: bool, wrap_reserved: bool) -> bool {
+fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color: Color32, track_id: &str, now: f64, state_key: &str, playing: bool, hidden: bool, wrap_reserved: bool) -> bool {
     if theme::anim_off() {
         return false;
     }
     let g = ui.painter().layout_no_wrap(title.to_owned(), font, color);
     let title_w = g.size().x;
     let id = egui::Id::unique(state_key);
-    let mut st = ui.ctx().data(|d| d.get_temp::<MarqueeState>(id)).unwrap_or(MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false });
+    let mut st = ui.ctx().data(|d| d.get_temp::<MarqueeState>(id)).unwrap_or(MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false, moving: false });
     if st.track_id != track_id {
-        st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false };
+        st = MarqueeState { track_id: track_id.to_owned(), start: now, rolling: false, moving: false };
     }
     let mode = title_paint_mode(title_w, rect.width(), st.rolling, wrap_reserved, false);
     let rolling = mode == TitlePaintMode::Roll;
-    if rolling && !st.rolling {
+    let moving = rolling && playing;
+    if moving && !st.moving {
         st.start = now;
     }
     st.rolling = rolling;
+    st.moving = moving;
     ui.ctx().data_mut(|d| d.insert_temp(id, st.clone()));
     if mode == TitlePaintMode::Wrap {
         // Overflowing only within the 4pt start margin and the wrapped
@@ -507,12 +514,12 @@ fn paint_title_roll(ui: &Ui, rect: Rect, title: &str, font: egui::FontId, color:
         return false;
     }
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    if rolling {
+    if moving {
         let off = marquee_offset(now - st.start, title_w, theme::anim_speed());
         painter.galley(pos2(rect.left() - off, rect.top()), g.clone(), color);
         painter.galley(pos2(rect.left() - off + title_w + 48.0, rect.top()), g, color);
         let viewport_hidden = ui.ctx().input(|i| i.viewport().minimized == Some(true) || i.viewport().occluded == Some(true));
-        if marquee_repaint(rolling, hidden || viewport_hidden) {
+        if marquee_repaint(rolling, playing, hidden || viewport_hidden) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
         }
     } else {
@@ -2876,7 +2883,7 @@ fn integrated_body(
         let title_pos = pos2(geom.title_x, lay.title_y + dy);
         let title_rect = Rect::from_min_size(title_pos, vec2(geom.title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font, Color32::WHITE, &track.id, now, "np-title-roll-int", app.playing(), app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(title_pos, title_g.clone(), Color32::WHITE);
         }
 
@@ -4217,7 +4224,7 @@ fn compact_integrated_body(
         let title_x = egui::lerp(left_x..=art.left(), geom.eased_t);
         let title_rect = Rect::from_min_size(pos2(title_x, lay.title_y + dy), vec2(title_max_w, title_roll_h));
         set_title_rect(cui.ctx(), title_rect);
-        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
+        if !paint_title_roll(&cui, title_rect, &track.title, title_font.clone(), Color32::WHITE, &track.id, now, "np-title-roll-cmp", app.playing(), app.window_hidden, title_roll_h > title_single.size().y + 0.01) {
             cui.painter().galley(pos2(title_x, lay.title_y + dy), title_g.clone(), Color32::WHITE);
         }
 
@@ -7607,10 +7614,42 @@ mod tests {
         assert_eq!(super::title_reserve_h(205.0, 200.0, 20.0, 44.0, false), 20.0);
         assert_eq!(super::title_reserve_h(300.0, 200.0, 20.0, 44.0, true), 44.0);
         assert_eq!(super::title_reserve_h(180.0, 200.0, 20.0, 44.0, false), 44.0);
-        // No repaint is requested while hidden/minimised.
-        assert!(super::marquee_repaint(true, false));
-        assert!(!super::marquee_repaint(true, true));
-        assert!(!super::marquee_repaint(false, false));
+        // No repaint is requested while paused or hidden/minimised.
+        assert!(super::marquee_repaint(true, true, false));
+        assert!(!super::marquee_repaint(true, false, false));
+        assert!(!super::marquee_repaint(true, true, true));
+        assert!(!super::marquee_repaint(false, true, false));
+    }
+
+    /// Paused, a long title stands still at its head and asks for no frame;
+    /// resuming, even after a long pause without frames, restarts at the head stop.
+    #[test]
+    fn title_roll_stands_still_while_paused() {
+        use egui::{Color32, FontId, RawInput, Rect, pos2, vec2};
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(20.0, 10.0), vec2(100.0, 20.0));
+        // The x of each title painted, and whether the frame asked for another one.
+        let frame = |now: f64, playing: bool| -> (Vec<f32>, bool) {
+            let input = RawInput { time: Some(now), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                assert!(super::paint_title_roll(ui, rect, "A song title far too long for its room", FontId::proportional(14.0), Color32::WHITE, "song", now, "roll-test", playing, false, false));
+            });
+            out.textures_delta.clear();
+            let xs = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.pos.x) } else { None }).collect();
+            (xs, out.viewport_output[&egui::ViewportId::ROOT].repaint_delay < std::time::Duration::from_secs(1))
+        };
+        // egui asks for frames of its own at first.
+        for i in 0..5 {
+            frame(f64::from(i) * 0.1, true);
+        }
+        let (xs, repaint) = frame(3.0, true);
+        assert!(xs[0] < rect.left() && repaint, "{xs:?} {repaint}");
+        for now in [3.1, 3.2, 5.0] {
+            assert_eq!(frame(now, false), (vec![rect.left()], false), "paused at {now}");
+        }
+        let (xs, repaint) = frame(60.0, true);
+        assert!(xs[0] == rect.left() && repaint, "{xs:?} {repaint}");
+        assert!(frame(62.2, true).0[0] < rect.left());
     }
 
     /// The integrated title reservation covers the idle width as well
