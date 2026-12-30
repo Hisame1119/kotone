@@ -9,6 +9,7 @@ status-keeping-awake = Reproduzindo música
 status-removed-queue = Removido da fila
 status-cleared-queue = Fila limpa
 status-removed-playlist = Removido da playlist
+status-removed-history = Removido do histórico
 status-not-added-duplicates =
     { $count ->
         [one] Não adicionada: já está em “{ $title }”

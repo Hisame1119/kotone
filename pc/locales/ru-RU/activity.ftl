@@ -9,6 +9,7 @@ status-keeping-awake = Воспроизведение музыки
 status-removed-queue = Удалено из очереди
 status-cleared-queue = Очередь очищена
 status-removed-playlist = Удалено из плейлиста
+status-removed-history = Удалено из истории
 status-not-added-duplicates =
     { $count ->
         [one] Не добавлено: уже есть в «{ $title }»

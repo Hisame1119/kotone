@@ -37,6 +37,7 @@ ui-add-queue = Zur Warteschlange hinzufügen
 ui-remove-queue = Aus Warteschlange entfernen
 ui-add-playlist = Zu Playlist hinzufügen
 ui-remove-playlist = Aus Playlist entfernen
+ui-remove-history = Aus Verlauf entfernen
 ui-save-library = In Mediathek speichern
 ui-remove-library = Aus Mediathek entfernen
 ui-like = Gefällt mir

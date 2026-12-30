@@ -9,6 +9,7 @@ status-keeping-awake = 음악 재생 중
 status-removed-queue = 대기열에서 제거되었습니다.
 status-cleared-queue = 대기열이 삭제되었습니다.
 status-removed-playlist = 재생목록에서 삭제되었습니다.
+status-removed-history = 기록에서 삭제되었습니다.
 status-not-added-duplicates =
     { $count ->
        *[other] 추가하지 않았습니다. 이미 “{ $title }”에 있습니다

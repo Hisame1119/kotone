@@ -37,6 +37,7 @@ ui-add-queue = 添加到队列
 ui-remove-queue = 从队列中删除
 ui-add-playlist = 添加到播放列表
 ui-remove-playlist = 从播放列表中删除
+ui-remove-history = 从播放记录中删除
 ui-save-library = 保存到库
 ui-remove-library = 从库中删除
 ui-like = 喜欢

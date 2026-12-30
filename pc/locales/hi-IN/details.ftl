@@ -29,6 +29,7 @@ backend-rating = गाने की रेटिंग
 backend-channel-switch = चैनल स्विच करना
 backend-move-playlist = प्लेलिस्ट में जाएँ
 backend-remove-failed = प्लेलिस्ट से नहीं हटा सके: { $error }
+backend-remove-history-failed = इतिहास से नहीं हटा सके: { $error }
 backend-delete-playlist-failed = प्लेलिस्ट नहीं मिटा सके: { $error }
 backend-delete-upload-failed = “{ $title }” नहीं मिटा सके: { $error }
 backend-channel-wait-likes = जो लाइक जा रहे हैं, उनके पूरा होने तक रुकें
