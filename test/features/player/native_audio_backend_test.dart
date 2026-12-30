@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:xml/xml.dart';
 import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/native_audio_source_kind.dart';
@@ -1052,6 +1054,95 @@ void main() {
         ),
         isTrue,
       );
+    });
+  });
+
+  group('Android media notification icon (#329)', () {
+    test('AudioServiceConfig sets monochrome Kotone notification icon', () {
+      final config = buildNativeAudioServiceConfig();
+      expect(config.androidNotificationIcon, 'drawable/ic_stat_kotone');
+      expect(
+        config.androidNotificationChannelId,
+        'io.github.hisame1119.ytm_lyrics.audio',
+      );
+      expect(config.androidNotificationChannelName, 'Kotone');
+      expect(config.androidNotificationOngoing, isTrue);
+    });
+
+    test('referenced Android vector drawable exists, is monochrome, and is protected by keep.xml', () {
+      final iconRef = buildNativeAudioServiceConfig().androidNotificationIcon;
+      final parts = iconRef.split('/');
+      expect(parts, hasLength(2));
+      final resType = parts[0];
+      final resName = parts[1];
+      expect(resType, 'drawable');
+
+      final drawableFile = File(
+        'android/app/src/main/res/$resType/$resName.xml',
+      );
+      expect(
+        drawableFile.existsSync(),
+        isTrue,
+        reason: 'Missing Android notification icon at ${drawableFile.path}',
+      );
+
+      final doc = XmlDocument.parse(drawableFile.readAsStringSync());
+      final vector = doc.rootElement;
+      const androidNs = 'http://schemas.android.com/apk/res/android';
+      const toolsNs = 'http://schemas.android.com/tools';
+      expect(vector.localName, 'vector');
+      expect(vector.getAttribute('width', namespaceUri: androidNs), '24dp');
+      expect(vector.getAttribute('height', namespaceUri: androidNs), '24dp');
+      expect(
+        vector.getAttribute('viewportWidth', namespaceUri: androidNs),
+        '24',
+      );
+      expect(
+        vector.getAttribute('viewportHeight', namespaceUri: androidNs),
+        '24',
+      );
+      expect(
+        vector.findAllElements('rect'),
+        isEmpty,
+        reason: 'Notification small icon must not include an opaque background',
+      );
+
+      final paths = vector.findAllElements('path').toList();
+      expect(paths, isNotEmpty);
+      for (final path in paths) {
+        final fill = path.getAttribute('fillColor', namespaceUri: androidNs);
+        expect(
+          fill?.toUpperCase(),
+          anyOf('#FFFFFF', '#FFFFFFFF'),
+          reason: 'Notification small icon must use white monochrome fill',
+        );
+        final pathData =
+            path.getAttribute('pathData', namespaceUri: androidNs) ?? '';
+        expect(pathData, isNotEmpty);
+        expect(
+          pathData,
+          isNot(contains('M0,0')),
+          reason: 'Notification small icon must not fill the full viewport',
+        );
+      }
+
+      final keepFile = File('android/app/src/main/res/raw/keep.xml');
+      expect(
+        keepFile.existsSync(),
+        isTrue,
+        reason: 'Missing Android resource shrinker keep.xml',
+      );
+      final keepDoc = XmlDocument.parse(keepFile.readAsStringSync());
+      final keepAttr = keepDoc.rootElement.getAttribute(
+        'keep',
+        namespaceUri: toolsNs,
+      );
+      expect(keepAttr, isNotNull);
+      final keptEntries = keepAttr!
+          .split(',')
+          .map((entry) => entry.trim())
+          .toSet();
+      expect(keptEntries, contains('@$resType/$resName'));
     });
   });
 }

@@ -289,6 +289,7 @@
 | 新しい文言 | 18 ロケールの ARB、`glossary.md`（定訳）、必要なら `arb_consistency_test.dart` の許可リスト |
 | 新しいロケール | ARB、`AppLocaleOption`、`Info.plist` の `CFBundleLocalizations`、`glossary.md` の言語節、狭幅・RTL の一式テスト |
 | 新しい同梱アセット | `pubspec.yaml` の `assets:`、参照定数（`download_models.dart` 等） |
+| Android 再生通知スモールアイコン（#329） | `lib/features/player/data/native_audio_backend.dart` の `kotoneAndroidNotificationIcon`（`buildNativeAudioServiceConfig`）、`android/app/src/main/res/drawable/ic_stat_kotone.xml`、`android/app/src/main/res/raw/keep.xml`（release のリソース縮小保護） |
 | 新しいシェーダー | `pubspec.yaml` の `shaders:`、省電力時の停止 |
 | ダウンロードの永続化形式 | 旧形式の読み込み（`_loadSavedRecords` 周辺）、復元テスト |
 | 歌詞プロバイダの構成 | `LyricsCacheStore.currentProviderSetVersion` |
