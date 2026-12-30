@@ -30,6 +30,7 @@ backend-rating = Song rating
 backend-channel-switch = Switching channel
 backend-move-playlist = Move in playlist
 backend-remove-failed = Couldn't remove from the playlist: { $error }
+backend-remove-history-failed = Couldn't remove from history: { $error }
 backend-delete-playlist-failed = Couldn't delete the playlist: { $error }
 backend-delete-upload-failed = Couldn't delete “{ $title }”: { $error }
 backend-channel-wait-likes = Wait until the likes going through are done

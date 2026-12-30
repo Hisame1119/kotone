@@ -37,6 +37,7 @@ ui-add-queue = 加入待播清單
 ui-remove-queue = 從待播清單中移除
 ui-add-playlist = 加入播放清單
 ui-remove-playlist = 從播放清單中移除
+ui-remove-history = 從歷史記錄中移除
 ui-save-library = 儲存至媒體庫
 ui-remove-library = 從媒體庫中移除
 ui-like = 喜歡
