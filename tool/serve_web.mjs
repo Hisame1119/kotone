@@ -57,6 +57,7 @@ export const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
   'search',
   'next',
   'player',
+  'navigation/resolve_url',
   'account/account_menu',
   'like/like',
   'like/removelike',
@@ -125,6 +126,136 @@ function resolveSafePath(webRoot, pathname) {
     return { status: 403 };
   }
   return { status: 200, filePath: resolved };
+}
+
+const ASCII_CONTROL_OR_SPACE_RE = /[\u0000-\u0020\u007F]/;
+const OLAK_PLAYLIST_ID_RE = /^OLAK5uy_[A-Za-z0-9_-]+$/;
+
+/**
+ * Returns true when `pathname` is a YouTube handle SPA route (`/@<handle>` or
+ * `/@<handle>/<subpath>` with at most one dot-free sub-segment).
+ *
+ * Keeps missing static assets such as `/missing.js`, `/assets/x.png`, and
+ * `/@foo/bar.js` returning 404 while allowing dotted handles like
+ * `/@t.m.revolution` to fall back to `index.html`.
+ */
+export function isSpaHandlePath(pathname) {
+  if (typeof pathname !== 'string' || !pathname.startsWith('/')) {
+    return false;
+  }
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
+  if (decoded.includes('\0')) return false;
+  const trimmed = decoded.endsWith('/') ? decoded.slice(0, -1) : decoded;
+  if (!trimmed.startsWith('/@')) return false;
+  const segments = trimmed.slice(1).split('/');
+  if (segments.length < 1 || segments.length > 2) return false;
+  const [handle, sub] = segments;
+  if (
+    !handle ||
+    !handle.startsWith('@') ||
+    handle.length < 2 ||
+    ASCII_CONTROL_OR_SPACE_RE.test(handle)
+  ) {
+    return false;
+  }
+  if (segments.length === 2) {
+    if (
+      !sub ||
+      sub.includes('.') ||
+      ASCII_CONTROL_OR_SPACE_RE.test(sub)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Validates and normalizes the `url` field for `navigation/resolve_url`.
+ * Only `https://music.youtube.com` / `https://www.youtube.com` (no port, no
+ * credentials) pointing to `/@<handle>` or `/playlist?list=OLAK5uy_...` are
+ * accepted.
+ */
+export function normalizeAllowedResolveUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return null;
+  if (/^https?:\/\/[^/?#]+:/i.test(rawUrl)) return null;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port !== '' ||
+    parsed.hash !== ''
+  ) {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'music.youtube.com' && host !== 'www.youtube.com') {
+    return null;
+  }
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  if (decodedPath.includes('\0')) return null;
+
+  if (decodedPath === '/playlist') {
+    const entries = [...parsed.searchParams.entries()];
+    if (entries.length !== 1 || entries[0][0] !== 'list') return null;
+    const listId = entries[0][1];
+    if (!OLAK_PLAYLIST_ID_RE.test(listId)) return null;
+    return `https://music.youtube.com/playlist?list=${listId}`;
+  }
+
+  if (parsed.search !== '') return null;
+  const trimmed = decodedPath.endsWith('/')
+    ? decodedPath.slice(0, -1)
+    : decodedPath;
+  if (!trimmed.startsWith('/@')) return null;
+  const segments = trimmed.slice(1).split('/');
+  if (segments.length !== 1) return null;
+  const handle = segments[0];
+  if (
+    !handle.startsWith('@') ||
+    handle.length < 2 ||
+    ASCII_CONTROL_OR_SPACE_RE.test(handle)
+  ) {
+    return null;
+  }
+  return `https://music.youtube.com/@${encodeURIComponent(handle.slice(1))}`;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseJsonContentType(headerValue) {
+  if (typeof headerValue !== 'string') return false;
+  const mediaType = headerValue.split(';')[0].trim().toLowerCase();
+  return mediaType === 'application/json';
+}
+
+function hasOnlyAllowedResolveUrlQuery(searchParams) {
+  const entries = [...searchParams.entries()];
+  if (entries.length === 0) return true;
+  return (
+    entries.length === 1 &&
+    entries[0][0] === 'prettyPrint' &&
+    entries[0][1] === 'false'
+  );
 }
 
 function parseByteRange(rangeHeader, totalSize) {
@@ -537,7 +668,7 @@ export function createWebServer({
     }
 
     const targetOrigin = YTM_PROXY_HOSTS[hostAlias];
-    const targetUrl = `${targetOrigin}/youtubei/v1/${endpoint}${parsedUrl.search}`;
+    let targetUrl = `${targetOrigin}/youtubei/v1/${endpoint}${parsedUrl.search}`;
 
     let body;
     try {
@@ -553,8 +684,62 @@ export function createWebServer({
       return;
     }
 
+    let upstreamContentType = req.headers['content-type'] || 'application/json';
+    if (endpoint === 'navigation/resolve_url') {
+      if (
+        hostAlias !== 'music' ||
+        !parseJsonContentType(req.headers['content-type']) ||
+        !hasOnlyAllowedResolveUrlQuery(parsedUrl.searchParams)
+      ) {
+        sendJson(req, res, validatedCorsOrigin, 403, {
+          error: 'Forbidden resolve_url request',
+        });
+        return;
+      }
+      let parsedBody;
+      try {
+        parsedBody = JSON.parse(body.toString('utf8'));
+      } catch {
+        sendJson(req, res, validatedCorsOrigin, 400, {
+          error: 'Invalid resolve_url JSON body',
+        });
+        return;
+      }
+      if (!isPlainObject(parsedBody)) {
+        sendJson(req, res, validatedCorsOrigin, 403, {
+          error: 'Forbidden resolve_url payload',
+        });
+        return;
+      }
+      if (
+        parsedBody.context !== undefined &&
+        !isPlainObject(parsedBody.context)
+      ) {
+        sendJson(req, res, validatedCorsOrigin, 403, {
+          error: 'Forbidden resolve_url context',
+        });
+        return;
+      }
+      const normalizedUrl = normalizeAllowedResolveUrl(parsedBody.url);
+      if (!normalizedUrl) {
+        sendJson(req, res, validatedCorsOrigin, 403, {
+          error: 'Forbidden resolve_url target',
+        });
+        return;
+      }
+      const rebuilt = {
+        ...(parsedBody.context !== undefined
+          ? { context: parsedBody.context }
+          : {}),
+        url: normalizedUrl,
+      };
+      body = Buffer.from(JSON.stringify(rebuilt), 'utf8');
+      upstreamContentType = 'application/json; charset=utf-8';
+      targetUrl = `${targetOrigin}/youtubei/v1/navigation/resolve_url?prettyPrint=false`;
+    }
+
     const headers = {
-      'Content-Type': req.headers['content-type'] || 'application/json',
+      'Content-Type': upstreamContentType,
       Accept: '*/*',
       'Accept-Language': 'ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7',
       'User-Agent': req.headers['x-ytm-target-ua'] || DEFAULT_WEB_UA,
@@ -1264,7 +1449,8 @@ export function createWebServer({
     } catch {
       if (
         !parsedUrl.pathname.startsWith('/api/') &&
-        path.extname(parsedUrl.pathname) === ''
+        (path.extname(parsedUrl.pathname) === '' ||
+          isSpaHandlePath(parsedUrl.pathname))
       ) {
         try {
           targetPath = path.join(resolvedWebRoot, 'index.html');

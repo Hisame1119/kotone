@@ -24,6 +24,7 @@ import 'ytm_playback_stream_api.dart';
 import 'ytm_playlist_api.dart';
 import 'ytm_podcast_api.dart';
 import 'ytm_podcast_parser.dart';
+import 'ytm_url_resolve_api.dart';
 import 'ytm_video_api.dart';
 
 /// 再生履歴の 1 再生分のセッション（再生時間の報告に使う）。
@@ -239,6 +240,7 @@ class YtmInnerTubeClient
         YtmFeedbackApi,
         YtmPodcastApi,
         YtmSignedOutSearchApi,
+        YtmUrlResolveApi,
         YtmVideoStreamApi {
   /// 再生履歴として読む最大曲数。
   static const int maxPlaybackHistoryTracks = 50;
@@ -3373,6 +3375,19 @@ class YtmInnerTubeClient
       cancelToken: cancelToken,
     );
     return StationLiveChatParser.extractStreamDetails(nextJson);
+  }
+
+  @override
+  Future<YtmResolvedBrowseTarget?> resolveUrl(
+    Uri url, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _postWebRemix(
+      'navigation/resolve_url',
+      body: {'url': url.toString()},
+      cancelToken: cancelToken,
+    );
+    return parseResolvedBrowseTarget(json);
   }
 
   String _buildEndpointUrl({

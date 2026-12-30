@@ -9,6 +9,8 @@ import {
   GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES,
   clampUpstreamStreamRange,
   createWebServer,
+  isSpaHandlePath,
+  normalizeAllowedResolveUrl,
   parseAllowedHttpsStreamUrl,
   parseAllowedLoopbackOrigin,
   resolveUpstreamStreamRange,
@@ -610,4 +612,221 @@ test('/api/stream-proxy logs exactly one masked line on every path', async () =>
       assert.equal(await res.text(), 'AUDIO');
     },
   );
+});
+
+test('isSpaHandlePath and SPA fallback serve index.html for dotted handles while keeping missing assets 404', async () => {
+  assert.equal(isSpaHandlePath('/@t.m.revolution'), true);
+  assert.equal(isSpaHandlePath('/@a.b.c/'), true);
+  assert.equal(isSpaHandlePath('/@t.m.revolution/videos'), true);
+  assert.equal(isSpaHandlePath('/@%E3%81%82.%E3%81%84'), true);
+  assert.equal(isSpaHandlePath('/@'), false);
+  assert.equal(isSpaHandlePath('/@foo/bar.js'), false);
+  assert.equal(isSpaHandlePath('/@foo/videos/extra'), false);
+  assert.equal(isSpaHandlePath('/missing.js'), false);
+  assert.equal(isSpaHandlePath('/assets/logo.png'), false);
+
+  await withServer({}, async (baseUrl) => {
+    for (const route of [
+      '/watch?v=dQw4w9WgXcQ&t=90',
+      '/dQw4w9WgXcQ',
+      '/shorts/dQw4w9WgXcQ',
+      '/live/dQw4w9WgXcQ',
+      '/playlist?list=PL1234',
+      '/browse/MPREb_1234',
+      '/channel/UC1234',
+      '/@t.m.revolution',
+      '/@t.m.revolution/',
+      '/@t.m.revolution/videos',
+      '/@%E3%81%82.%E3%81%84',
+    ]) {
+      const res = await fetch(`${baseUrl}${route}`);
+      assert.equal(res.status, 200, `${route} should fall back to index.html`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+      assert.equal(
+        res.headers.get('cache-control'),
+        'no-store, no-cache, must-revalidate',
+      );
+      assert.match(await res.text(), /<title>Kotone<\/title>/);
+    }
+
+    for (const missing of [
+      '/missing.js',
+      '/assets/missing.png',
+      '/@foo/bar.js',
+      '/@t.m.revolution/videos/extra.js',
+    ]) {
+      const res = await fetch(`${baseUrl}${missing}`);
+      assert.equal(res.status, 404, `${missing} should remain 404`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    }
+
+    // Extensionless unsupported paths still load the SPA so the app opens Home.
+    for (const fallback of ['/@', '/@foo/a/b', '/feed/history']) {
+      const res = await fetch(`${baseUrl}${fallback}`);
+      assert.equal(res.status, 200, `${fallback} should load index.html`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    }
+  });
+});
+
+test('/api/ytm-proxy navigation/resolve_url rebuilds allowed payloads and rejects bypasses', async () => {
+  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('navigation/resolve_url'));
+  assert.equal(
+    normalizeAllowedResolveUrl('https://music.youtube.com/@t.m.revolution'),
+    'https://music.youtube.com/@t.m.revolution',
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('https://www.youtube.com/@t.m.revolution'),
+    'https://music.youtube.com/@t.m.revolution',
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl(
+      'https://music.youtube.com/playlist?list=OLAK5uy_abc-123',
+    ),
+    'https://music.youtube.com/playlist?list=OLAK5uy_abc-123',
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('https://music.youtube.com:8443/@t.m.revolution'),
+    null,
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('https://evil.example/@t.m.revolution'),
+    null,
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('http://music.youtube.com/@t.m.revolution'),
+    null,
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('https://user@music.youtube.com/@t.m.revolution'),
+    null,
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl('https://music.youtube.com/playlist?list=PL123'),
+    null,
+  );
+  assert.equal(
+    normalizeAllowedResolveUrl(
+      'https://music.youtube.com/playlist?list=OLAK5uy_abc&extra=1',
+    ),
+    null,
+  );
+
+  const seenCalls = [];
+  const mockFetch = async (url, init) => {
+    seenCalls.push({ url, init });
+    return new Response(
+      JSON.stringify({
+        endpoint: { browseEndpoint: { browseId: 'UCBNOzZyvrP265DFInTvnLYw' } },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+
+  await withServer({ fetchImpl: mockFetch }, async (baseUrl) => {
+    // Allowed request with extra top-level key: extra key must be stripped,
+    // Content-Type normalized to JSON, and URL normalized.
+    const okRes = await fetch(
+      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB_REMIX' } },
+          url: 'https://www.youtube.com/@t.m.revolution',
+          extraField: 'must-be-stripped',
+        }),
+      },
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    assert.equal(seenCalls.length, 1);
+    assert.equal(
+      seenCalls[0].url,
+      'https://music.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+    );
+    assert.equal(
+      seenCalls[0].init.headers['Content-Type'],
+      'application/json; charset=utf-8',
+    );
+    assert.deepEqual(JSON.parse(seenCalls[0].init.body.toString('utf8')), {
+      context: { client: { clientName: 'WEB_REMIX' } },
+      url: 'https://music.youtube.com/@t.m.revolution',
+    });
+
+    // Allowed OLAK5uy_ request without query string still forwards ?prettyPrint=false.
+    const okOlak = await fetch(
+      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: 'https://music.youtube.com/playlist?list=OLAK5uy_abc123',
+        }),
+      },
+    );
+    assert.equal(okOlak.status, 200);
+    assert.equal(seenCalls.length, 2);
+    assert.equal(
+      seenCalls[1].url,
+      'https://music.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+    );
+
+    // Rejections: www host alias, non-JSON (protobuf), extra query (?url=),
+    // port in URL, arbitrary host, non-OLAK playlist.
+    const rejectedCases = [
+      {
+        name: 'www host alias',
+        path: '/api/ytm-proxy/www/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://music.youtube.com/@t.m.revolution' }),
+      },
+      {
+        name: 'protobuf content-type',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/x-protobuf' },
+        body: JSON.stringify({ url: 'https://music.youtube.com/@t.m.revolution' }),
+      },
+      {
+        name: 'query parameter smuggling ?url=',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false&url=https://evil.example',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://music.youtube.com/@t.m.revolution' }),
+      },
+      {
+        name: 'default port in target url',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://music.youtube.com:443/@t.m.revolution' }),
+      },
+      {
+        name: 'non-default port in target url',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://music.youtube.com:8443/@t.m.revolution' }),
+      },
+      {
+        name: 'arbitrary external host',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://evil.example/@t.m.revolution' }),
+      },
+      {
+        name: 'non-OLAK playlist',
+        path: '/api/ytm-proxy/music/youtubei/v1/navigation/resolve_url?prettyPrint=false',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: 'https://music.youtube.com/playlist?list=PL1234' }),
+      },
+    ];
+    for (const c of rejectedCases) {
+      const res = await fetch(`${baseUrl}${c.path}`, {
+        method: 'POST',
+        headers: c.headers,
+        body: c.body,
+      });
+      assert.equal(res.status, 403, `${c.name} must be rejected with 403`);
+      assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow');
+    }
+    assert.equal(seenCalls.length, 2, 'rejected requests must never hit upstream');
+  });
 });

@@ -1485,7 +1485,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
       // Paused, completed, error or idle: no stuck start to log.
       _cancelStartupLogFallback();
     }
-    if (backendState.status == PlayerPlaybackStatus.playing || isError) {
+    final isAutoplayBlocked =
+        !fromVideo &&
+        backendState.status == PlayerPlaybackStatus.paused &&
+        backendState.errorMessage?.kind == AppMessageKind.autoplayBlocked;
+    if (isAutoplayBlocked) {
+      _playbackStartWatchdog?.cancel();
+    }
+    if (backendState.status == PlayerPlaybackStatus.playing ||
+        isError ||
+        isAutoplayBlocked) {
       _awaitingInitialPlayback = false;
       _startingAfterHandoffGeneration = -1;
     }
@@ -1542,7 +1551,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextDurationMs = reconciledDurationMs > 0
         ? reconciledDurationMs
         : state.durationMs;
-    final nextErrorMessage = isError ? backendState.errorMessage : null;
+    final nextErrorMessage = (isError || isAutoplayBlocked)
+        ? backendState.errorMessage
+        : null;
     final nextPositionMs = effectiveStatus == PlayerPlaybackStatus.playing
         ? state.positionMs
         : (currentPlaybackPositionMs > 0
@@ -1560,7 +1571,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
         positionMs: nextPositionMs,
         durationMs: nextDurationMs,
         errorMessage: nextErrorMessage,
-        clearErrorMessage: !isError,
+        clearErrorMessage: !isError && !isAutoplayBlocked,
       );
     }
     if (nextDurationMs > 0 && nextDurationMs != prevDurationMs) {

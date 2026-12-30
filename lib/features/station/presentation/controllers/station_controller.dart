@@ -247,9 +247,14 @@ class StationController extends Notifier<StationState> {
         fromVideo != state.isUsingVideoBackend) {
       return;
     }
+    final isAutoplayBlocked =
+        !fromVideo &&
+        backendState.status == PlayerPlaybackStatus.paused &&
+        backendState.errorMessage?.kind == AppMessageKind.autoplayBlocked;
     if (state.status == StationPlaybackStatus.loading &&
         backendState.status != PlayerPlaybackStatus.playing &&
-        backendState.status != PlayerPlaybackStatus.error) {
+        backendState.status != PlayerPlaybackStatus.error &&
+        !isAutoplayBlocked) {
       return;
     }
     switch (backendState.status) {
@@ -271,7 +276,14 @@ class StationController extends Notifier<StationState> {
         );
         _recordOpened();
       case PlayerPlaybackStatus.paused:
-        state = state.copyWith(status: StationPlaybackStatus.paused);
+        if (isAutoplayBlocked) {
+          state = state.copyWith(
+            status: StationPlaybackStatus.paused,
+            errorMessage: backendState.errorMessage,
+          );
+        } else {
+          state = state.copyWith(status: StationPlaybackStatus.paused);
+        }
       case PlayerPlaybackStatus.loading:
         final previousStatus = state.status;
         if (previousStatus != StationPlaybackStatus.loading) {

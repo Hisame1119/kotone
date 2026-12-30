@@ -17,6 +17,7 @@ import '../../data/ytm_live_stream_api.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_podcast_api.dart';
 import '../../data/ytm_quick_access_store.dart';
+import '../../data/ytm_url_resolve_api.dart';
 import '../../data/ytm_video_api.dart';
 import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_models.dart';
@@ -867,6 +868,12 @@ final ytmVideoStreamApiProvider = Provider<YtmVideoStreamApi?>((ref) {
 final ytmLiveChatApiProvider = Provider<YtmLiveChatApi?>((ref) {
   final client = ref.watch(ytmInnerTubeClientProvider);
   return client is YtmLiveChatApi ? client as YtmLiveChatApi : null;
+});
+
+/// URL resolution API provider for handles and `OLAK5uy_` lists (null when unsupported).
+final ytmUrlResolveApiProvider = Provider<YtmUrlResolveApi?>((ref) {
+  final client = ref.watch(ytmInnerTubeClientProvider);
+  return client is YtmUrlResolveApi ? client as YtmUrlResolveApi : null;
 });
 
 /// このアプリで作ったプレイリスト（`VL` の無い ID）。空のプレイリストは公式が
