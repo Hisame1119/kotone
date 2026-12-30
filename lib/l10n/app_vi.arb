@@ -330,7 +330,10 @@
   "playerLyricsReported": "Đã báo cáo",
   "playerLyricsTrackSection": "Bài hát này",
   "playerLyricsTrackOffsetTitle": "Độ lệch thời gian cho bài hát này",
+  "playerLyricsOffsetModeSong": "Đang chỉnh: Bài hát",
+  "playerLyricsOffsetModeVideo": "Đang chỉnh: Video",
   "playerLyricsOffsetSummary": "Chung {global} ms + bài hát này {track} ms = tổng {total} ms",
+  "playerLyricsVideoOffsetSummary": "Chung {global} ms + video này {track} ms = tổng {total} ms",
   "playerLyricsSourceDetail": "Nguồn: {source} ({sync})",
   "playerLyricsFromCache": "Bộ nhớ đệm trên thiết bị",
   "playerLyricsFromOnline": "Đã lấy trực tuyến",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Chỉ tải xuống qua Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Chỉ áp dụng cho tải xuống thông minh. Tải xuống thủ công không bị giới hạn.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{Tải xuống thông minh: {count} bài hát đang chờ kết nối internet}}",
+  "explicitBadgeLabel": "Nội dung nhạy cảm",
+  "searchLoadMore": "Tải thêm"
 }

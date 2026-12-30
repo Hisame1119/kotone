@@ -1153,3 +1153,11 @@ class YtmSongCredit {
   final String role;
   final List<String> names;
 }
+
+/// One page of YouTube Music search results with its optional next-page token.
+class YtmSearchPage {
+  const YtmSearchPage({this.items = const [], this.continuation});
+
+  final List<YtmTrack> items;
+  final String? continuation;
+}

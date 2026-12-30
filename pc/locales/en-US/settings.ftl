@@ -407,9 +407,6 @@ settings-app-icon-color-mono = Mono
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 

@@ -13,8 +13,8 @@ const TEXT_DIM: Color32 = Color32::from_rgb(178, 172, 186);
 const TEXT_FAINT: Color32 = Color32::from_rgb(130, 124, 140);
 /// Light mode's counterparts.
 const BG_LIGHT: Color32 = Color32::from_rgb(246, 244, 248);
-const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
-const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
+pub(crate) const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
+pub(crate) const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
 const TEXT_FAINT_LIGHT: Color32 = Color32::from_rgb(124, 118, 132);
 /// Default accent until a cover provides one (YouTube Music red, slightly warm).
 pub const RED: Color32 = Color32::from_rgb(255, 48, 72);
@@ -422,12 +422,13 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
-/// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
+/// Light, dark, or whichever the system uses (Settings › Appearance › Mode). Dark until
+/// one is saved, as on mobile; a saved "system" stays, chosen or not (they look the same).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Appearance {
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 
@@ -782,7 +783,7 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// WCAG contrast between two opaque colours.
-fn contrast(a: Color32, b: Color32) -> f32 {
+pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -1918,6 +1919,23 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new installation has no saved mode and starts dark, as on mobile.
+    #[test]
+    fn a_new_installation_starts_dark() {
+        assert_eq!(Appearance::from_key(""), Appearance::Dark);
+        assert_eq!(Appearance::from_key("sepia"), Appearance::Dark, "a value it can't read counts as none");
+    }
+
+    /// A saved mode, "system" included, reads back as it was, and all three can be picked.
+    #[test]
+    fn a_saved_mode_is_kept() {
+        for (key, mode) in [("system", Appearance::System), ("light", Appearance::Light), ("dark", Appearance::Dark)] {
+            assert_eq!(Appearance::from_key(key), mode);
+            assert_eq!(mode.key(), key);
+            assert!(Appearance::ALL.contains(&mode));
+        }
+    }
 
     /// A lyrics font the listener chose stays on a line it covers in part; the app font
     /// (and a theme's) still sets such a line in Inter whole.

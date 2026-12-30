@@ -9,6 +9,7 @@ status-keeping-awake = מתנגנת מוזיקה
 status-removed-queue = הוסר מהתור
 status-cleared-queue = התור נוקה
 status-removed-playlist = הוסר מהפלייליסט
+status-removed-history = הוסר מההיסטוריה
 status-not-added-duplicates =
     { $count ->
         [one] לא נוסף: השיר כבר נמצא ב־“{ $title }”

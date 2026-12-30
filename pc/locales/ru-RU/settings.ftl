@@ -163,7 +163,7 @@ settings-0-db = 0 дБ
 ## Speed and effects
 
 settings-playback-speed = Скорость и эффекты
-settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске ytm-rs.
+settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске Kotone.
 settings-speed = Скорость
 settings-keep-pitch = Сохранять высоту тона
 settings-keep-pitch-desc = Быстрее или медленнее, без повышения и понижения тона. Выключено — высота меняется вместе со скоростью, как у пластинки.
@@ -332,9 +332,6 @@ settings-app-icon-named = Значок приложения: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Разрешает плагину Stream Deck на этом компьютере управлять воспроизведением.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -378,7 +375,7 @@ settings-song-notifications-unavailable = Нужна установленная 
 settings-song-notifications = Уведомления о треках
 settings-close-to-tray-restart-desc = В Wayland скрытие и возврат окна через область уведомлений заработают после перезапуска. До этого кнопка × сворачивает окно.
 settings-title-bar = Строка заголовка
-settings-title-bar-desc = Выбирает, кто рисует строку заголовка и кнопки окна. В автоматическом режиме ytm-rs рисует свою строку, если среда её не предоставляет, как GNOME в Wayland.
+settings-title-bar-desc = Выбирает, кто рисует строку заголовка и кнопки окна. В автоматическом режиме Kotone рисует свою строку, если среда её не предоставляет, как GNOME в Wayland.
 settings-title-bar-restart-desc = Строка заголовка изменится при следующем запуске.
 settings-collapse-sidebar = Свернуть боковую панель
 settings-collapse-sidebar-desc = Оставляет на боковой панели только значки, чтобы освободить место в узких окнах. Кнопка меню вверху делает то же самое.
@@ -433,11 +430,11 @@ settings-proxy = Прокси
 settings-proxy-use-system = Использовать параметры Windows
 settings-proxy-use-system-system = Использовать параметры системы
 settings-proxy-off = Без прокси
-settings-proxy-desc = Направляет весь трафик ytm-rs через прокси, включая треки, тексты, вход и совместное прослушивание.
+settings-proxy-desc = Направляет весь трафик Kotone через прокси, включая треки, тексты, вход и совместное прослушивание.
 settings-proxy-windows-uses = В Windows настроен прокси { $proxy }.
-settings-proxy-windows-none = В Windows прокси не настроен, поэтому ytm-rs подключается напрямую.
+settings-proxy-windows-none = В Windows прокси не настроен, поэтому Kotone подключается напрямую.
 settings-proxy-environment-sets = В переменных окружения указан прокси { $proxy }.
-settings-proxy-environment-none = Переменные HTTPS_PROXY и ALL_PROXY не заданы, поэтому ytm-rs подключается напрямую.
+settings-proxy-environment-none = Переменные HTTPS_PROXY и ALL_PROXY не заданы, поэтому Kotone подключается напрямую.
 settings-windows-proxy = Прокси Windows
 settings-system-proxy = Системный прокси
 settings-proxy-address = Адрес прокси
@@ -512,7 +509,7 @@ settings-updates-dev-build = Обновления доступны в устан
 settings-checking-for-updates = Проверка обновлений…
 settings-up-to-date = Установлена последняя версия ({ $version }).
 settings-update-downloading = Загрузка { $version }… { $percent }%
-settings-update-ready = Версия { $version } готова. Она установится при закрытии ytm-rs.
+settings-update-ready = Версия { $version } готова. Она установится при закрытии Kotone.
 settings-update-available = Доступна версия { $version }. { $step }
 settings-update-failed = Не удалось проверить обновления: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -533,7 +530,7 @@ settings-restart-to-update = Перезапустить для обновлен�
 settings-download = Скачать
 settings-check-now = Проверить сейчас
 settings-another-copy = Другая копия
-settings-another-copy-desc = ytm-rs также установлен через { $kind }. Команда удаления этой копии: { $cmd }
+settings-another-copy-desc = Kotone также установлен через { $kind }. Команда удаления этой копии: { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = пакет .deb
 settings-another-copy-arch = пакет Arch
@@ -548,7 +545,7 @@ settings-copy = Копировать
 settings-copy-version-tip = Дважды нажмите, чтобы скопировать версию
 settings-version-copied = Версия скопирована
 settings-log-files = Файлы журнала
-settings-log-files-desc = ytm-rs.log этого запуска и ytm-rs.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
+settings-log-files-desc = kotone.log этого запуска и kotone.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou и Better Lyrics TTML
 settings-about-themes-credit = Оформление Kotone основано на теме Dynamic Background из магазина тем Better Lyrics (автор — chengggit)
 settings-background = Фон

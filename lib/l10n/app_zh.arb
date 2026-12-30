@@ -330,7 +330,10 @@
   "playerLyricsReported": "已报告",
   "playerLyricsTrackSection": "这首歌",
   "playerLyricsTrackOffsetTitle": "这首歌的时间偏移",
+  "playerLyricsOffsetModeSong": "调整对象：歌曲",
+  "playerLyricsOffsetModeVideo": "调整对象：视频",
   "playerLyricsOffsetSummary": "全局 {global} ms + 这首歌 {track} ms = 合计 {total} ms",
+  "playerLyricsVideoOffsetSummary": "全局 {global} ms + 这个视频 {track} ms = 合计 {total} ms",
   "playerLyricsSourceDetail": "来源：{source}（{sync}）",
   "playerLyricsFromCache": "设备缓存",
   "playerLyricsFromOnline": "在线获取",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "仅在 Wi-Fi 下下载",
   "settingsSmartDownloadsWifiOnlySubtitle": "仅适用于智能下载。不会限制手动下载。",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{智能下载：{count}首歌曲正在等待 Wi-Fi 连接}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智能下载：{count}首歌曲正在等待网络连接}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{智能下载：{count}首歌曲正在等待网络连接}}",
+  "explicitBadgeLabel": "含露骨内容",
+  "searchLoadMore": "加载更多"
 }
