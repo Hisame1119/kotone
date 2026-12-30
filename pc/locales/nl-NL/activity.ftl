@@ -9,6 +9,7 @@ status-keeping-awake = Muziek afspelen
 status-removed-queue = Uit wachtrij verwijderd
 status-cleared-queue = Wachtrij gewist
 status-removed-playlist = Uit afspeellijst verwijderd
+status-removed-history = Uit geschiedenis verwijderd
 status-not-added-duplicates =
     { $count ->
         [one] Niet toegevoegd: staat al in ‘{ $title }’

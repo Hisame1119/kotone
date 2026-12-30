@@ -330,7 +330,10 @@
   "playerLyricsReported": "रिपोर्ट की गई",
   "playerLyricsTrackSection": "यह गाना",
   "playerLyricsTrackOffsetTitle": "इस गाने का समय समायोजन",
+  "playerLyricsOffsetModeSong": "समायोजन: गाना",
+  "playerLyricsOffsetModeVideo": "समायोजन: वीडियो",
   "playerLyricsOffsetSummary": "समग्र {global} ms + इस गाने का {track} ms = कुल {total} ms",
+  "playerLyricsVideoOffsetSummary": "समग्र {global} ms + इस वीडियो का {track} ms = कुल {total} ms",
   "playerLyricsSourceDetail": "स्रोत: {source} ({sync})",
   "playerLyricsFromCache": "डिवाइस कैश",
   "playerLyricsFromOnline": "ऑनलाइन लाया गया",
@@ -921,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "केवल Wi-Fi से डाउनलोड करें",
   "settingsSmartDownloadsWifiOnlySubtitle": "केवल स्मार्ट डाउनलोड पर लागू होता है। मैनुअल डाउनलोड सीमित नहीं होंगे।",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{स्मार्ट डाउनलोड: {count} गाना Wi-Fi कनेक्शन की प्रतीक्षा में है} other{स्मार्ट डाउनलोड: {count} गाने Wi-Fi कनेक्शन की प्रतीक्षा में हैं}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{स्मार्ट डाउनलोड: {count} गाना इंटरनेट कनेक्शन की प्रतीक्षा में है} other{स्मार्ट डाउनलोड: {count} गाने इंटरनेट कनेक्शन की प्रतीक्षा में हैं}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{स्मार्ट डाउनलोड: {count} गाना इंटरनेट कनेक्शन की प्रतीक्षा में है} other{स्मार्ट डाउनलोड: {count} गाने इंटरनेट कनेक्शन की प्रतीक्षा में हैं}}",
+  "explicitBadgeLabel": "आपत्तिजनक सामग्री"
 }

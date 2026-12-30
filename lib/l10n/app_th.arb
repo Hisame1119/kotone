@@ -330,7 +330,10 @@
   "playerLyricsReported": "รายงานแล้ว",
   "playerLyricsTrackSection": "เพลงนี้",
   "playerLyricsTrackOffsetTitle": "การเลื่อนเวลาสำหรับเพลงนี้",
+  "playerLyricsOffsetModeSong": "กำลังปรับ: เพลง",
+  "playerLyricsOffsetModeVideo": "กำลังปรับ: วิดีโอ",
   "playerLyricsOffsetSummary": "โดยรวม {global} ms + เพลงนี้ {track} ms = รวม {total} ms",
+  "playerLyricsVideoOffsetSummary": "โดยรวม {global} ms + วิดีโอนี้ {track} ms = รวม {total} ms",
   "playerLyricsSourceDetail": "แหล่งที่มา: {source} ({sync})",
   "playerLyricsFromCache": "แคชในเครื่อง",
   "playerLyricsFromOnline": "ดึงจากออนไลน์",
@@ -921,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "ดาวน์โหลดผ่าน Wi-Fi เท่านั้น",
   "settingsSmartDownloadsWifiOnlySubtitle": "ใช้กับการดาวน์โหลดอัจฉริยะเท่านั้น ไม่จำกัดการดาวน์โหลดด้วยตนเอง",
   "downloadsQueueSmartWaitingWifi": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่อ Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่ออินเทอร์เน็ต}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, other{การดาวน์โหลดอัจฉริยะ: {count} เพลงกำลังรอการเชื่อมต่ออินเทอร์เน็ต}}",
+  "explicitBadgeLabel": "เนื้อหาไม่เหมาะสม"
 }

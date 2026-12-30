@@ -330,7 +330,10 @@
   "playerLyricsReported": "Сообщение отправлено",
   "playerLyricsTrackSection": "Этот трек",
   "playerLyricsTrackOffsetTitle": "Сдвиг времени для этого трека",
+  "playerLyricsOffsetModeSong": "Настройка: Песня",
+  "playerLyricsOffsetModeVideo": "Настройка: Видео",
   "playerLyricsOffsetSummary": "Общий {global} мс + этот трек {track} мс = всего {total} мс",
+  "playerLyricsVideoOffsetSummary": "Общий {global} мс + это видео {track} мс = всего {total} мс",
   "playerLyricsSourceDetail": "Источник: {source} ({sync})",
   "playerLyricsFromCache": "Кэш устройства",
   "playerLyricsFromOnline": "Получено онлайн",
@@ -921,5 +924,6 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Загружать только по Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Действует только для умных загрузок. Ручные загрузки не ограничиваются.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Умные загрузки: {count} песня ожидает подключения к Wi-Fi} few{Умные загрузки: {count} песни ожидают подключения к Wi-Fi} many{Умные загрузки: {count} песен ожидают подключения к Wi-Fi} other{Умные загрузки: {count} песни ожидают подключения к Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Умные загрузки: {count} песня ожидает подключения к интернету} few{Умные загрузки: {count} песни ожидают подключения к интернету} many{Умные загрузки: {count} песен ожидают подключения к интернету} other{Умные загрузки: {count} песни ожидают подключения к интернету}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Умные загрузки: {count} песня ожидает подключения к интернету} few{Умные загрузки: {count} песни ожидают подключения к интернету} many{Умные загрузки: {count} песен ожидают подключения к интернету} other{Умные загрузки: {count} песни ожидают подключения к интернету}}",
+  "explicitBadgeLabel": "Откровенный контент"
 }

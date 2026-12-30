@@ -211,34 +211,39 @@ class EpisodeDownloadButton extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final id = track.videoId;
-    final (:downloaded, :downloading, :progress) = ref.watch(
-      downloadControllerProvider.select(
-        (s) => (
+    final (:downloaded, :running, :waiting, :progress) = ref.watch(
+      downloadControllerProvider.select((s) {
+        final running = s.isRunning(id);
+        return (
           downloaded: s.isDownloaded(id),
-          downloading: s.isDownloading(id),
+          running: running,
+          waiting: !running && s.isDownloading(id),
           progress: s.taskFor(id)?.progress ?? 0.0,
-        ),
-      ),
+        );
+      }),
     );
+    final active = running || waiting;
     return EpisodeIconButton(
       filled: filled,
       icon: downloaded
           ? Icons.download_done_rounded
-          : downloading
+          : running
           ? Icons.close_rounded
+          : waiting
+          ? Icons.schedule_rounded
           : Icons.download_rounded,
       color: downloaded ? context.kotoneTheme.accent : null,
       label: downloaded
           ? l10n.menuRemoveDownload
-          : downloading
+          : active
           ? l10n.menuCancelDownload
           : l10n.menuDownload,
-      progress: downloading ? (progress > 0.02 ? progress : -1) : null,
+      progress: running ? (progress > 0.02 ? progress : -1) : null,
       onPressed: () {
         final controller = ref.read(downloadControllerProvider.notifier);
         if (downloaded) {
           unawaited(controller.deleteDownload(id));
-        } else if (downloading) {
+        } else if (active) {
           controller.cancelDownload(id);
         } else {
           unawaited(controller.downloadTrack(track));

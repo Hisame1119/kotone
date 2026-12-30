@@ -26,6 +26,7 @@ import '../../domain/ytm_models.dart';
 import '../providers/quick_access_hidden_provider.dart';
 import '../providers/ytm_providers.dart';
 import '../widgets/account_settings_button.dart';
+import '../widgets/explicit_badge.dart';
 import '../widgets/ytm_artwork.dart';
 import '../widgets/ytm_browse_sheet.dart';
 import '../widgets/library_collection_menu.dart';
@@ -382,7 +383,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _HomeMood mood,
     Set<String> pinnedKeys,
   ) {
-    final tracks = _moodCache[mood] ?? const <YtmTrack>[];
+    final hideExplicit = ref.watch(hideExplicitProvider);
+    final tracks = filterExplicitTracks(
+      _moodCache[mood] ?? const <YtmTrack>[],
+      hideExplicit: hideExplicit,
+    );
     final playable = [
       for (final t in tracks)
         if (t.isPlayable) t,
@@ -467,24 +472,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<YtmTrack> pinnedTracks,
     Set<String> pinnedKeys,
   ) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
+    final visiblePinned = filterExplicitTracks(
+      pinnedTracks,
+      hideExplicit: hideExplicit,
+    );
+    final visibleRecent = filterExplicitTracks(
+      recentTracks,
+      hideExplicit: hideExplicit,
+    );
     final l10n = context.l10n;
     return Column(
       key: const ValueKey('home_loading'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (pinnedTracks.isNotEmpty)
+        if (visiblePinned.isNotEmpty)
           _HomeSpeedDialSection(
-            shelf: YtmShelf(title: l10n.homeQuickAccess, items: pinnedTracks),
+            shelf: YtmShelf(title: l10n.homeQuickAccess, items: visiblePinned),
             showHeader: false,
             pinnedKeys: pinnedKeys,
           ),
-        if (recentTracks.isNotEmpty)
+        if (visibleRecent.isNotEmpty)
           YtmHistoryScope(
             title: l10n.homeRecentlyPlayed,
             child: YtmShelfSection(
               shelf: YtmShelf(
                 title: l10n.homeRecentlyPlayed,
-                items: recentTracks.take(10).toList(growable: false),
+                items: visibleRecent.take(10).toList(growable: false),
               ),
               singleTrackQueue: true,
             ),
@@ -505,24 +519,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Set<String> pinnedKeys,
     Object error,
   ) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
+    final visiblePinned = filterExplicitTracks(
+      pinnedTracks,
+      hideExplicit: hideExplicit,
+    );
+    final visibleRecent = filterExplicitTracks(
+      recentTracks,
+      hideExplicit: hideExplicit,
+    );
     final l10n = context.l10n;
     return Column(
       key: const ValueKey('home_error'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (pinnedTracks.isNotEmpty)
+        if (visiblePinned.isNotEmpty)
           _HomeSpeedDialSection(
-            shelf: YtmShelf(title: l10n.homeQuickAccess, items: pinnedTracks),
+            shelf: YtmShelf(title: l10n.homeQuickAccess, items: visiblePinned),
             showHeader: false,
             pinnedKeys: pinnedKeys,
           ),
-        if (recentTracks.isNotEmpty)
+        if (visibleRecent.isNotEmpty)
           YtmHistoryScope(
             title: l10n.homeRecentlyPlayed,
             child: YtmShelfSection(
               shelf: YtmShelf(
                 title: l10n.homeRecentlyPlayed,
-                items: recentTracks.take(10).toList(growable: false),
+                items: visibleRecent.take(10).toList(growable: false),
               ),
               singleTrackQueue: true,
             ),
@@ -1076,6 +1099,16 @@ class _SpeedDialTileState extends ConsumerState<_SpeedDialTile> {
                                   ),
                                 ),
                               ),
+                              if (item.isExplicit && item.isPlayable) ...[
+                                const SizedBox(width: 4),
+                                ExplicitBadge(
+                                  size: 12,
+                                  backgroundColor: Colors.white.withValues(
+                                    alpha: 0.88,
+                                  ),
+                                  foregroundColor: Colors.black,
+                                ),
+                              ],
                               // アルバム・プレイリストは次の画面へ遷移することを示す。
                               if (item.opensCollectionPage)
                                 Icon(

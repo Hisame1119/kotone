@@ -43,6 +43,7 @@
   - 再生／一時停止: `Key('player_play_pause_semantics')`、ラベルは `commonPlay`／`commonPause`／読み込み中 `menuLoading`。
   - ダウンロード: `Key('player_download_semantics')`、ラベルはツールチップと同じ文言（状態・待機順序を含む）。
 - 選択状態のあるチップは `MinTapTarget(selected:)` で選択状態を読み上げに出す。
+- 検索画面の種類チップ（`SearchScreen`）はアイコンと文字ラベル（`searchFilter*`）を並べて横スクロール表示し、固定高さにせず文字拡大に合わせて伸ばす（#347）。
 - 設定シートのヘッダー（`SheetHeaderBar`）は、先頭側に戻る（`SheetCircleButton` 塗りあり）、下位ページの末尾側に閉じる（`filled: false`、シート全体を閉じる）。配置は変えない。両端の置き位置は見た目の円の端が 12 になる 7（`_edgeInset`）。
 - 破壊的操作（ログアウト・削除）は確認ダイアログを挟む（`account_sheet.dart` の `_confirmSignOut`、`destructive: true`）。
 - 再生時間 `mm:ss`、シークバー、再生操作の並びは RTL でも反転しない（`Directionality(textDirection: TextDirection.ltr)` で固定）。
@@ -65,7 +66,7 @@
 
 ### 1.4 描画制約・アセット
 
-- 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。テクスチャ差し替え・削除・シェーダー初回ロードは表示中の混合率・重みから連続に遷移する一回限りのクロスフェード（33ms 刻み、約 0.6 秒、完了で停止）で即時切替をしない。定常更新はネイティブ約 30Hz・Web 約 10Hz（発熱対策）、歌詞位置同期は Web のみ約 30Hz へ間引く。遷移完了後は片側サンプルのみ、重み 0 ではサンプルしない。全画面プレイヤーが閉じている等の完全非表示（`visible: false`）では遷移も止めてフレームを発生させず、表示に戻った時点で続きから遷移する。
+- 背景のブラーは `shaders/ambient_blur.frag`（`pubspec.yaml` の `shaders:` に登録）を `ambient_background.dart` で `FragmentProgram.fromAsset` から使い、入力はジャケットを縮小した 128px テクスチャ（`_artworkTexSize`）。テクスチャ差し替え・削除・配色変更・シェーダー初回ロードは表示中の混合率・重み・配色から連続に遷移する一回限りのクロスフェード（33ms 刻み、約 0.6 秒、完了で停止）で即時切替をしない。定常更新は PC（ブラウザを含む）だけ約 30Hz で行い、スマホのブラウザと iOS / Android アプリ（タブレット・TV を含む）は発熱対策で静止させる（`AmbientBackgroundWidget.hasSteadyMotion`。画面幅ではなく `defaultTargetPlatform` で判定し、上のクロスフェードは静止する端末でも行う）。`FragmentShader` は State が 1 個だけ保持して使い回し、`paint` 内で作らず、明示的に `dispose` もしない（Web の CanvasKit では描画済みの Picture が uniform 領域を参照し続け、先に解放されると背景が黒や砂嵐になる。#388）。歌詞位置同期は Web のみ約 30Hz へ間引く。遷移完了後は片側サンプルのみ、重み 0 ではサンプルしない。全画面プレイヤーが閉じている等の完全非表示（`visible: false`）では遷移も止めてフレームを発生させず、表示に戻った時点で続きから遷移する。
 - 大きな半径の `BackdropFilter`／`ImageFilter.blur` を毎フレーム、または歌詞の全行に掛けない。歌詞行の描画は事前レイアウトのキャッシュと可視行だけの描画（`docs/SPEC.md` 6.4）。一時メッセージ窓（`AppGlassMessageSurface`）の `floating` はぼかし半径 16（省電力時・Android はぼかしなし＋高不透明度色面）、`inline` バナーはぼかしなし（`enableBlur: false`）。
 - 省電力（`lowPowerMode`／発熱対策 `thermal_power_provider.dart` の `effectiveLowPowerProvider`）が有効なときは、アニメーション・ブラーを止める側に倒す。新しい常時アニメーションはこの判定に従う。自動省電力（#95・#240）は、設定 ON かつ発熱段階が serious 以上のとき充電状態によらず入り、fair 以下・unknown・設定 OFF で切れる。
 - ダウンロードページの 3 リストの絵は同梱アセット固定（`download_models.dart` の定数、`pubspec.yaml` に個別登録）:
@@ -85,9 +86,9 @@
 |---|---|---|
 | ダウンロード曲の尺 | ダウンロード記録 `DownloadedTrackRecord.durationMs`（保存時のストリーム尺） | `resolveDuration`（`lib/features/player/domain/duration_resolution.dart`）: ストリーム尺 ＞ 記録 ms ＞ 記録の `track.durationSeconds` ＞ 入口の秒数。記録がある曲では入口へ戻さない（`allowEntryFallback: false`）。どれも無ければ尺なし（推測しない） |
 | 確定尺の反映 | `ResolvedDuration`（ms＋出所） | 報告尺の照合基準（`PlayerController._expectedDurationMs`）・表示・バックエンドへ渡す曲・キュー・シャッフル副本・最近再生を同じ値から作る（`applyResolvedDuration`）。掃除は `applyRecordDurations`（記録と照合できる曲だけ上書き、照合できない曲の尺は消さない） |
-| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
+| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない。公式履歴との並びは `mergeRecentTracks` が決め、記録オフの間は端末内の再生をすべて先頭に置く（公式に載らないため。#345）。並びは `playbackHistoryProvider` の値にも依存するので、値が変わったら `_applyMergedRecent` で作り直す |
 | 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
-| 歌詞のタイミング補正 | `LyricsOffsetStore`（キー `lyrics_offset_ms::<videoId>`） | 曲ごと。同期評価は `playbackPosMs + offsetMs`。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える |
+| 歌詞のタイミング補正 | `LyricsOffsetStore`（曲 `lyrics_offset_ms::<videoId>`・動画 `lyrics_video_offset_ms::<videoId>`、設定バックアップ対象外） | 曲ごと・正規曲 ID（`canonicalCurrentTrack`）基準。同期評価は `playbackPosMs + offsetMs`。曲と動画で分けるのはペア曲（`paired`）で実際に動画バックエンド再生中のみ（`videoOnly`・`songOnly`・TV キャスト・オフライン音声フォールバックは曲側を使う）。動画側が未保存（`null`）の間は曲側を引き継ぎ、動画側で調整または 0 に戻した時点で `0` を含め独立保存する。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える。自動ペアリング補正（`activeVideoLyricsOffsetMs`）は全体＋曲/動画のクランプ後へ加算する |
 | 非表示にした歌詞 | `HiddenLyricsStore`（キー `hidden_lyrics_v1`、SharedPreferences） | 端末内のみ（設定バックアップ対象外）。Unison は `videoId`＋`unisonLyricsId`、非 Unison は正規化 `videoId`＋プロバイダ＋`syncLevel`・原文行の SHA-256 ハッシュで判定。全公開 API は内部直列チェーンで初回ロード完了を待ってから応答する。自動選択・キャッシュ復元・オフライン埋め込み歌詞から除外し、キャッシュ削除では消さない |
 | ダウンロード済みの音声・ジャケット・歌詞 | `OfflineMediaStore`（IO: アプリ文書領域 `ytm_offline/` の `audio/`・`artwork/`・`lyrics/`・`images/` と `index.json`、Web: IndexedDB） | 記録は `listRecords`／`getRecord` で読む |
 | ダウンロードのキュー・まとまり・設定 | SharedPreferences: `download_pending_queue_v1`、`download_collections_v1`、`smart_download_settings_v1`、`downloads_standalone_track_ids_v1`、歌詞の待機キュー `download_pending_lyrics_queue_v1`、スマートの除外まとまり `smart_download_excluded_collection_ids_v1` | 旧形式の読み込み互換を保つ（下記 3.2） |
@@ -188,7 +189,7 @@
   - スリープタイマー（#308）: 時間指定（`sleepTimerEndsAt`）は手動の曲送り・選択・ステーションへの移動でも残し、`clearSleepTimer` を呼ぶのは利用者の解除・満了・キューを閉じた時だけ（ステーションの再生中に閉じた時は残す）。「この曲の終了時」は、手動で別の曲へ移った時（`_playTrack` の `automatic: false`）とステーションが所有権を取った時に `_cancelTrackEndSleepTimerForMove` で解除し、`sleepTimerCancelNotice` を増やして `listenSleepTimerMessages`（`PlayerOverlayHost`）が 1 回知らせる。曲の終了などの自動遷移は必ず `automatic: true` で渡す。満了時は `_sleepExpirySerial` を増やし、`PlaybackOwnerNotifier.pauseStation()` と曲の一時停止を行う。曲の開始処理に待ちを足す時は、入口で控えた連番を `_resolveAndStartAudio(sleepSerial:)` まで渡し、待ちの間に満了したら途中で抜けずに自動再生なしで読み込む。ステーションは `pauseForSleepTimer` で音源を手放して `_needsRestart` を立て、次の明示的な再生まで遅れて届く通知を無視し、再生は取り直しから始める。
 - 再生位置の正本と更新（#238）:
   - 再生中の位置は `PlayerQueueState.positionMs` に載せない（画面全体が組み直されるため）。表示は `playerPositionNotifierProvider`、処理は `currentPlaybackPositionMs`（取れないときの控えは `_lastKnownPositionMs`）を使う。`state.positionMs` が正しいのは、曲開始・シーク・非再生への遷移・取り直し・曲と動画の入れ替えなどの節目だけ。節目の位置は `_setDiscretePositionMs` で通知側と控えへ同時に書く。
-  - 全画面プレイヤーの位置同期とアンビエント背景の定常更新は 1 本のタイマー（`_syncFrameClock`）で動かし、別の定常タイマーを足さない。例外は背景テクスチャ遷移の一回限りタイマーだけで、遷移中（約 0.6 秒）のみ 33ms で描画し完了で止まる。再生中・前面・表示中・曲が所有しているときだけ動かし、`claimExternalClock` / `releaseExternalClock` で所有権を持つ間は再生エンジンからの通常の位置通知を抑える（1 秒以上の飛びと `setImmediate` は常に反映）。
+  - 全画面プレイヤーの位置同期とアンビエント背景の定常更新は 1 本のタイマー（`_syncFrameClock`）で動かし、別の定常タイマーを足さない。例外は背景のテクスチャ・配色遷移の一回限りタイマーだけで、遷移中（約 0.6 秒）のみ 33ms で描画し完了で止まる。背景を静止させる端末（1.4）では背景のためにタイマーを速めない。再生中・前面・表示中・曲が所有しているときだけ動かし、`claimExternalClock` / `releaseExternalClock` で所有権を持つ間は再生エンジンからの通常の位置通知を抑える（1 秒以上の飛びと `setImmediate` は常に反映）。
   - 更新間隔は `PositionSyncPolicy` だけで決める（単語同期歌詞 16 ms・省電力時と Web は 33 ms、それ以外 250 ms）。
 - TV へのキャスト（#105。`lib/features/cast/`、フラグ `KOTONE_TV_CAST`）:
   - 有効なビルドでは `audioBackendProvider` が `RoutingAudioBackend` になり、`playbackTargetProvider`（書くのは `CastController` だけ）に応じてスマホか TV（`CastAudioBackend`）の一方だけへ命令し、その側のイベントだけを流す。切り替えは `PlayerController.switchPlaybackTarget` を通し、位置とキューを保って音源を決め直す。
@@ -235,6 +236,7 @@
   - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
   - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
 - ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+- 待機中と実行中の表示（#336）: 進捗の輪（`CircularProgressIndicator`）は実行中（`DownloadsState.isRunning`）だけに出し、待機中（`queued`、再試行待ち・Wi-Fi 待ちを含む）は動かない時計の印（`Icons.schedule_rounded`）にする（キュー行・プレイヤー・曲の行・まとまり・エピソードのボタン共通）。`DownloadsState.isDownloading` は取り消し・二重投入判定のため待機中を含めたままにする。
 
 ---
 
@@ -250,6 +252,7 @@
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
 | タブバーの折りたたみ | `NavBarScrollTracker` |
 | 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| 露骨な曲の非表示・E マーク | 曲の一覧を足すときは画面の `build` で `hideExplicitProvider` と `filterExplicitTracks` / `filterExplicitShelves`（`ytm_models.dart`）を適用し、取得結果やキャッシュは変えない。該当曲（`isExplicit && isPlayable`）の E マークは共通部品 `ExplicitBadge`（`explicit_badge.dart`、読み上げ名 `explicitBadgeLabel`）を使い、曲の行・棚カード・ライブラリグリッドは副題の先頭（副題が空でも表示）、クイックアクセスは曲名の後ろへ置く。アルバム・プレイリストには付けない。非表示の対象外はダウンロード一覧、再生キューの既存行（再生時スキップで対応）、プレイリスト並べ替え画面、ポッドキャストのエピソード専用行（#319） |
 | エピソードの詳細・番組を開く | `showYtmEpisode`／`showYtmBrowseSheet(isPodcastShow:)`（`ytm_browse_sheet.dart`） |
 | エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |

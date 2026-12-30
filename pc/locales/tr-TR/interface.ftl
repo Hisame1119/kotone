@@ -37,6 +37,7 @@ ui-add-queue = Sıraya ekle
 ui-remove-queue = Sıradan kaldır
 ui-add-playlist = Çalma listesine ekle
 ui-remove-playlist = Oynatma listesinden kaldır
+ui-remove-history = Geçmişten kaldır
 ui-save-library = Kitaplığa kaydet
 ui-remove-library = Kitaplıktan kaldır
 ui-like = Beğen

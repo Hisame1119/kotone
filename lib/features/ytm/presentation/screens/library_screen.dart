@@ -27,6 +27,7 @@ import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
 import '../../../settings/presentation/providers/audio_quality_provider.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../data/ytm_playlist_api.dart';
 import '../../data/ytm_quick_access_store.dart';
@@ -35,6 +36,7 @@ import '../providers/ytm_providers.dart';
 import '../screens/ytm_collection_screen.dart';
 import '../widgets/account_settings_button.dart';
 import '../widgets/downloaded_mark.dart';
+import '../widgets/explicit_badge.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/library_collection_row.dart';
 import '../widgets/ytm_artwork.dart';
@@ -410,16 +412,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
     final isDownloadsOnly =
         !isWebRuntime && _filter == _LibraryFilter.downloads;
+    final hideExplicit = ref.watch(hideExplicitProvider);
     final sortedDownloads = _applySortAndPins(
       downloadedTracks,
       pinnedKeys,
       applyLocalSort: true,
     );
-    final sortedRemoteItems = _applySortAndPins(
-      remoteItems,
-      pinnedKeys,
-      applyLocalSort: serverSortOptions.isEmpty,
+    final sortedRemoteItems = filterExplicitTracks(
+      _applySortAndPins(
+        remoteItems,
+        pinnedKeys,
+        applyLocalSort: serverSortOptions.isEmpty,
+      ),
+      hideExplicit: hideExplicit,
     );
+    final remotePlayableQueue = [
+      for (final t in sortedRemoteItems)
+        if (t.isPlayable) t,
+    ];
 
     final l10n = context.l10n;
     final isTvMode = ref.watch(isTvModeProvider);
@@ -513,14 +523,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       if (!authState.isSignedIn)
                         _buildEmptyNotice(context, l10n.librarySignInNotice)
                       else if ((_loadingRemotePage || accountLibraryLoading) &&
-                          sortedRemoteItems.isEmpty)
+                          remoteItems.isEmpty)
                         const Padding(
                           key: ValueKey('library_account_loading'),
                           padding: EdgeInsets.symmetric(vertical: 28),
                           child: Center(child: CircularProgressIndicator()),
                         )
-                      else if (sortedRemoteItems.isEmpty &&
-                          effectiveError != null)
+                      else if (remoteItems.isEmpty && effectiveError != null)
                         AppErrorState(
                           key: const ValueKey('library_account_error'),
                           icon: Icons.cloud_off_rounded,
@@ -542,20 +551,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       else if (_isGridView)
                         _LibraryArtworkGrid(
                           tracks: sortedRemoteItems,
-                          queueContext: [
-                            for (final t in sortedRemoteItems)
-                              if (t.isPlayable) t,
-                          ],
+                          queueContext: remotePlayableQueue,
                           pinnedKeys: pinnedKeys,
                         )
                       else
                         for (final item in sortedRemoteItems)
                           _LibraryItemRow(
                             item: item,
-                            queueContext: [
-                              for (final t in sortedRemoteItems)
-                                if (t.isPlayable) t,
-                            ],
+                            queueContext: remotePlayableQueue,
                             isPinned: pinnedKeys.contains(
                               quickAccessTrackKey(item),
                             ),
@@ -1164,12 +1167,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     for (final col in savedCollections) {
       final members = <YtmTrack>[];
       var downloadingCount = 0;
+      var hasRunningTask = false;
       for (final id in col.trackIds) {
         final track = trackById[id];
         if (track != null) {
           members.add(track);
         } else if (downloadsState.isDownloading(id)) {
           downloadingCount++;
+          if (downloadsState.isRunning(id)) {
+            hasRunningTask = true;
+          }
         }
       }
       // 曲の情報を持つ手動のまとまりは、保存済みの曲が無くても出す（開ける）
@@ -1201,7 +1208,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         artist: col.subtitle ?? '',
         isPlaylist: col.isPlaylist,
         isSmart: col.isSmart,
-        isDownloading: downloadingCount > 0,
+        isDownloading: hasRunningTask,
+        isWaiting: downloadingCount > 0 && !hasRunningTask,
         totalExpectedCount: members.length + downloadingCount,
         browseId: col.browseId.isEmpty ? null : col.browseId,
         recordId: col.id,
@@ -1282,19 +1290,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     // 3. 単体でダウンロードした曲は「ダウンロードした曲」プレイリストに自動集約。
     //    単体曲が無く待機中単曲だけの場合はグループを出さず、キュー要約で見せる。
     if (singleTracks.isNotEmpty) {
-      final hasSingleManualTask = downloadsState.activeTasks.values.any(
-        (task) =>
-            task.priority == DownloadPriority.singleManual &&
-            (task.status == DownloadTaskStatus.queued ||
-                task.status == DownloadTaskStatus.downloading),
-      );
+      var hasRunningSingle = false;
+      var hasWaitingSingle = false;
+      for (final task in downloadsState.activeTasks.values) {
+        if (task.priority != DownloadPriority.singleManual) continue;
+        if (task.status == DownloadTaskStatus.downloading) {
+          hasRunningSingle = true;
+        } else if (task.status == DownloadTaskStatus.queued) {
+          hasWaitingSingle = true;
+        }
+      }
       downloadedSongsGroup = _DownloadedCollectionGroup(
         key: 'downloaded_singles',
         kind: DownloadedCollectionGroupKind.downloadedSongs,
         title: context.l10n.libraryDownloadedSongs,
         artist: '',
         isPlaylist: true,
-        isDownloading: hasSingleManualTask,
+        isDownloading: hasRunningSingle,
+        isWaiting: !hasRunningSingle && hasWaitingSingle,
         artworkUrl: downloadedSongsArtworkAsset,
         tracks: List.unmodifiable(singleTracks),
       );
@@ -1477,8 +1490,12 @@ class LibraryHistoryScreen extends ConsumerWidget {
   );
 
   Widget _buildPage(BuildContext context, WidgetRef ref) {
+    final hideExplicit = ref.watch(hideExplicitProvider);
     final playerState = ref.watch(playerControllerProvider);
-    final recentTracks = playerState.recentTracks;
+    final recentTracks = filterExplicitTracks(
+      playerState.recentTracks,
+      hideExplicit: hideExplicit,
+    );
     final bottomInset =
         PlayerArtworkLayout.floatingBottomInset(
           isMainTabRoute: false,
@@ -1687,6 +1704,7 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
         (s) => s.offlineTrackImageUrlFor(track.videoId),
       ),
     );
+    final showExplicit = track.isExplicit && track.isPlayable;
     return LibraryGridCard(
       artworkKey: _artworkKey,
       artwork: YtmArtwork(
@@ -1703,6 +1721,12 @@ class _LibraryGridCardState extends ConsumerState<_LibraryGridCard> {
       ),
       title: track.title,
       subtitle: subtitle,
+      leadingMark: showExplicit
+          ? ExplicitBadge(
+              size: 12,
+              backgroundColor: context.kotoneTheme.fg(0.62),
+            )
+          : null,
       isPinned: widget.isPinned,
       onTap: _onTap,
       onLongPressAt: _openMenu,
@@ -1720,6 +1744,7 @@ class _DownloadedCollectionGroup {
     required this.tracks,
     this.isSmart = false,
     this.isDownloading = false,
+    this.isWaiting = false,
     this.totalExpectedCount,
     this.browseId,
     this.artworkUrl,
@@ -1734,6 +1759,7 @@ class _DownloadedCollectionGroup {
   final bool isPlaylist;
   final bool isSmart;
   final bool isDownloading;
+  final bool isWaiting;
   final int? totalExpectedCount;
   final String? browseId;
   final String? artworkUrl;
@@ -1781,7 +1807,7 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
           : Icons.album_rounded,
     );
 
-    if (!group.isDownloading) return base;
+    if (!group.isDownloading && !group.isWaiting) return base;
     final badgeSize = math.max(24.0, math.min(36.0, size * 0.28));
     return SizedBox(
       width: size,
@@ -1798,24 +1824,31 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
               color: Colors.black.withValues(alpha: 0.36),
             ),
           ),
-          SizedBox(
-            width: badgeSize,
-            height: badgeSize,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const CircularProgressIndicator(
-                  strokeWidth: 2.2,
-                  color: Colors.white,
-                ),
-                Icon(
-                  Icons.arrow_downward_rounded,
-                  size: badgeSize * 0.55,
-                  color: Colors.white,
-                ),
-              ],
+          if (group.isDownloading)
+            SizedBox(
+              width: badgeSize,
+              height: badgeSize,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                  Icon(
+                    Icons.arrow_downward_rounded,
+                    size: badgeSize * 0.55,
+                    color: Colors.white,
+                  ),
+                ],
+              ),
+            )
+          else
+            Icon(
+              Icons.schedule_rounded,
+              size: badgeSize * 0.85,
+              color: Colors.white,
             ),
-          ),
         ],
       ),
     );
