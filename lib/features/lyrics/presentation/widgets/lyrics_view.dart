@@ -93,6 +93,7 @@ class LyricsView extends StatefulWidget {
     this.controlsBottomInset = 24.0,
     this.extraBottomInset = 0.0,
     this.isViewportSettled = true,
+    this.compactText = false,
     this.onSeekToMs,
     this.onRetryFetch,
     this.unisonScore,
@@ -127,6 +128,9 @@ class LyricsView extends StatefulWidget {
 
   /// Whether the parent sheet viewport height is currently at rest (not mid-drag/snap).
   final bool isViewportSettled;
+
+  /// Keeps the narrow text size for synced lyrics on wide but short viewports.
+  final bool compactText;
   final ValueChanged<int>? onSeekToMs;
   final VoidCallback? onRetryFetch;
   final int? unisonScore;
@@ -220,6 +224,7 @@ class _LyricsViewState extends State<LyricsView> {
     if (oldWidget.showTranslation != widget.showTranslation ||
         oldWidget.showTransliteration != widget.showTransliteration ||
         oldWidget.lowPowerMode != widget.lowPowerMode ||
+        oldWidget.compactText != widget.compactText ||
         (oldWidget.fontScale - widget.fontScale).abs() > 0.001 ||
         oldWidget.mainFontWeight != widget.mainFontWeight ||
         oldWidget.bgFontWeight != widget.bgFontWeight ||
@@ -526,8 +531,9 @@ class _LyricsViewState extends State<LyricsView> {
       builder: (context, constraints) {
         final isWide = constraints.maxWidth >= 500;
         final horizontalPad = isWide ? 28.0 : 18.0;
-        final fontSize = (isWide ? 35.0 : 27.0) * widget.fontScale;
-        final verticalTilePad = isWide ? 15.0 : 12.0;
+        final largeText = isWide && !widget.compactText;
+        final fontSize = (largeText ? 35.0 : 27.0) * widget.fontScale;
+        final verticalTilePad = largeText ? 15.0 : 12.0;
         final contentWidth = (constraints.maxWidth - horizontalPad * 2).clamp(
           160.0,
           760.0,

@@ -5065,17 +5065,201 @@ void main() {
       },
     );
 
-    testWidgets('800x340 (on) scrolls the wide left pane without overflow', (
+    test('phone landscape layout leaves other wide screens unchanged', () {
+      bool uses(Size size, {bool isTv = false, Rect? hinge}) =>
+          PlayerArtworkLayout.usesPhoneLandscape(
+            viewportSize: size,
+            isTv: isTv,
+            hinge: hinge,
+          );
+      expect(uses(const Size(915, 412)), isTrue);
+      expect(uses(const Size(915, 412), isTv: true), isFalse);
+      expect(
+        uses(const Size(915, 412), hinge: const Rect.fromLTWH(440, 0, 34, 412)),
+        isFalse,
+      );
+      for (final size in const [
+        Size(960, 540),
+        Size(900, 520),
+        Size(1024, 768),
+        Size(412, 480),
+      ]) {
+        expect(uses(size), isFalse, reason: '$size');
+      }
+    });
+
+    for (final (size, padding, locale, scale, volume) in const [
+      (
+        Size(915, 412),
+        FakeViewPadding(left: 40, top: 24, bottom: 24),
+        'en',
+        1.0,
+        false,
+      ),
+      (Size(915, 412), FakeViewPadding(right: 40, top: 24), 'ar', 1.3, true),
+      (Size(800, 340), FakeViewPadding.zero, 'de', 1.3, true),
+      (Size(640, 360), FakeViewPadding(left: 48, right: 48), 'de', 1.3, false),
+      (Size(640, 360), FakeViewPadding(left: 48, right: 48), 'ar', 1.3, true),
+    ]) {
+      testWidgets('phone landscape two columns fit $size $locale x$scale', (
+        tester,
+      ) async {
+        setViewport(tester, size, padding: padding);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        FullScreenPlayerScreen.debugOverrideWebVolumeBar = volume;
+        SharedPreferences.setMockInitialValues({
+          'lyrics_pref_landscape_layout_v1': true,
+          'general_app_locale_v1': locale,
+        });
+        await tester.pumpWidget(
+          _buildTestApp(
+            MockAudioBackend(),
+            lyricsProvider: _WidgetTestLyricsProvider(unisonLyricsId: 7),
+          ),
+        );
+        await _pumpFrames(tester);
+        await openPlayer(tester);
+
+        Rect rectOf(String key) => tester.getRect(find.byKey(Key(key)));
+        final isRtl = locale == 'ar';
+        final art = tester.getRect(
+          find
+              .descendant(
+                of: find.byKey(const Key('player_artwork_pageview')),
+                matching: find.byType(YtmArtwork),
+              )
+              .first,
+        );
+        final target = PlayerArtworkLayout.computeExpandedArtworkRect(
+          viewportSize: size,
+          safePadding: EdgeInsets.fromLTRB(
+            padding.left,
+            padding.top,
+            padding.right,
+            padding.bottom,
+          ),
+          layoutClass: AppLayoutClass.wide,
+          textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
+        );
+        expect((art.center - target.center).distance, lessThan(1));
+        expect(art.width, closeTo(target.width, 1));
+        final title = rectOf('player_track_title');
+        expect(isRtl ? title.right < art.left : title.left > art.right, isTrue);
+        expect(title.overlaps(rectOf('player_download_btn')), isFalse);
+        for (final key in ['player_capsule_scrub_bar', 'player_queue_btn']) {
+          expectWithin(tester, find.byKey(Key(key)), size);
+        }
+        expect(
+          find.byKey(const Key('phone_landscape_controls_scroll')),
+          findsNothing,
+        );
+        if (padding.left == 40) {
+          expect(art.width, greaterThanOrEqualTo(280));
+          expect(title.width, greaterThanOrEqualTo(280));
+        }
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+        await _pumpFrames(tester, count: 20);
+        final lyrics = tester.getRect(find.byType(LyricsView));
+        expect(lyrics.top, closeTo(padding.top + 73, 1));
+        expect(lyrics.left, padding.left);
+        expect(lyrics.right, size.width - padding.right);
+        for (final key in [
+          'queue_mini_scrub_bar',
+          'drawer_tab_queue_btn',
+          'lyrics_vote_up_btn',
+          'lyrics_more_btn',
+        ]) {
+          expect(
+            rectOf(key).bottom,
+            lessThanOrEqualTo(lyrics.top),
+            reason: key,
+          );
+          expectWithin(tester, find.byKey(Key(key)), size);
+        }
+        expect(find.textContaining('TestCurator'), findsWidgets);
+        expect(
+          playerErrorOverlayTopOffset(padding.top, 1),
+          greaterThan(lyrics.top),
+        );
+
+        await tester.tap(find.byKey(const Key('drawer_tab_queue_btn')));
+        await _pumpFrames(tester, count: 20);
+        expect(find.byType(LyricsView), findsNothing);
+        await tester.drag(
+          find.byKey(const Key('wide_queue_mini_bar_swipe')),
+          const Offset(-140, 0),
+        );
+        await _pumpFrames(tester, count: 20);
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(FullScreenPlayerScreen)),
+        );
+        expect(
+          container.read(playerControllerProvider).currentTrack?.title,
+          'Dawn Horizon',
+        );
+        await tester.tap(find.byKey(const Key('wide_queue_mini_bar_swipe')));
+        await _pumpFrames(tester, count: 20);
+        expect(find.byKey(const Key('queue_sheet_container')), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('compact lyrics show four lines in phone landscape', (
       tester,
     ) async {
-      setViewport(tester, const Size(800, 340));
-      await pumpApp(tester, landscapeLayout: true);
-      await openPlayer(tester);
-      expect(
-        find.byKey(const Key('wide_player_left_pane_scroll')),
-        findsOneWidget,
+      // Sheet content height at 915x412 with 24/24/40 insets.
+      setViewport(tester, const Size(875, 315));
+      final position = ValueNotifier<int>(0);
+      addTearDown(position.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: LyricsView(
+              document: LyricsDocument(
+                videoId: 'v',
+                title: 't',
+                artist: 'a',
+                syncLevel: LyricsSyncLevel.line,
+                source: LyricsProviderType.unison,
+                lines: [
+                  for (var i = 0; i < 9; i++)
+                    LyricsLine(
+                      index: i,
+                      startMs: i * 4000,
+                      endMs: i * 4000 + 4000,
+                      text: 'Line $i',
+                      spans: const [],
+                    ),
+                ],
+              ),
+              positionMsListenable: position,
+              controlsBottomInset: 48,
+              compactText: true,
+            ),
+          ),
+        ),
       );
-      expect(tester.takeException(), isNull);
+      await _pumpFrames(tester);
+      position.value = 14000;
+      await _pumpFrames(tester, count: 30);
+      final lines = find.descendant(
+        of: find.byType(LyricsView),
+        matching: find.byWidgetPredicate(
+          (w) => w.runtimeType.toString() == '_SyncedLyricsLineTile',
+        ),
+      );
+      final visible = [
+        for (var i = 0; i < lines.evaluate().length; i++)
+          // Text box without the 12 tile padding.
+          tester.getRect(lines.at(i)).deflate(12),
+      ].where((r) => r.top >= 0 && r.bottom <= 315 - 48);
+      expect(visible.length, greaterThanOrEqualTo(4));
     });
 
     for (final size in const [Size(412, 915), Size(360, 780)]) {

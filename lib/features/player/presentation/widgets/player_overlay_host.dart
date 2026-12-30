@@ -346,6 +346,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   viewportSize: viewportSize,
                   safePadding: safePadding,
                   layoutClass: layoutClass,
+                  textDirection: direction,
                   forceLandscape: isTvMode,
                   showWebVolumeBar: FullScreenPlayerScreen.showWebVolumeBar,
                   hinge: AppLayout.verticalHinge(
