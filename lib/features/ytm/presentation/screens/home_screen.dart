@@ -284,6 +284,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _buildMoodChipBar() {
     final isLiquid = AppGlass.isLiquidGlass;
+    // Read here, not in itemBuilder: list items are not rebuilt when only the
+    // theme changes.
+    final surface = context.kotoneTheme;
     return SizedBox(
       height: 46,
       child: ListView.separated(
@@ -294,7 +297,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         itemCount: _HomeMood.values.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final surface = context.kotoneTheme;
           final mood = _HomeMood.values[index];
           final selected =
               (mood == _HomeMood.all && _selectedMood == null) ||
