@@ -251,6 +251,7 @@
 | 下部の余白 | `PlayerArtworkLayout.floatingBottomInset`＋安全領域 |
 | タブバーの折りたたみ | `NavBarScrollTracker` |
 | 曲行・曲メニュー | `YtmTrackTile`、`showYtmTrackMenu`（`ytm_track_tile.dart`） |
+| 露骨な曲の非表示・E マーク | 曲の一覧を足すときは画面の `build` で `hideExplicitProvider` と `filterExplicitTracks` / `filterExplicitShelves`（`ytm_models.dart`）を適用し、取得結果やキャッシュは変えない。該当曲（`isExplicit && isPlayable`）の E マークは共通部品 `ExplicitBadge`（`explicit_badge.dart`、読み上げ名 `explicitBadgeLabel`）を使い、曲の行・棚カード・ライブラリグリッドは副題の先頭（副題が空でも表示）、クイックアクセスは曲名の後ろへ置く。アルバム・プレイリストには付けない。非表示の対象外はダウンロード一覧、再生キューの既存行（再生時スキップで対応）、プレイリスト並べ替え画面、ポッドキャストのエピソード専用行（#319） |
 | エピソードの詳細・番組を開く | `showYtmEpisode`／`showYtmBrowseSheet(isPodcastShow:)`（`ytm_browse_sheet.dart`） |
 | エピソードの再生・保存・ダウンロードのボタン、進捗、16:9 サムネイル | `ytm_episode_actions.dart`（`toggleEpisodePlayback`、`setEpisodeSavedForLater`、`EpisodeDownloadButton`、`EpisodeSaveButton`、`EpisodeIconButton`、`EpisodeProgressBar`、`EpisodeThumbnail`） |
 | 検索タブで検索を始める | `searchRequestProvider` に検索語を入れて `/search` へ `go` |
