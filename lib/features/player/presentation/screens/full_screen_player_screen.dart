@@ -719,6 +719,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _drawerTabIndex == _pageLyrics && _drawerController.value >= 0.48;
 
   bool get _isAmbientClockActive =>
+      AmbientBackgroundWidget.hasSteadyMotion &&
       !_effectiveLowPower &&
       !widget.hideActiveArtwork &&
       _drawerController.value < 0.95 &&
