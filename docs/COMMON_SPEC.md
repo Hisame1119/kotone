@@ -43,6 +43,7 @@
   - 再生／一時停止: `Key('player_play_pause_semantics')`、ラベルは `commonPlay`／`commonPause`／読み込み中 `menuLoading`。
   - ダウンロード: `Key('player_download_semantics')`、ラベルはツールチップと同じ文言（状態・待機順序を含む）。
 - 選択状態のあるチップは `MinTapTarget(selected:)` で選択状態を読み上げに出す。
+- 検索画面の種類チップ（`SearchScreen`）はアイコンと文字ラベル（`searchFilter*`）を並べて横スクロール表示し、固定高さにせず文字拡大に合わせて伸ばす（#347）。
 - 設定シートのヘッダー（`SheetHeaderBar`）は、先頭側に戻る（`SheetCircleButton` 塗りあり）、下位ページの末尾側に閉じる（`filled: false`、シート全体を閉じる）。配置は変えない。両端の置き位置は見た目の円の端が 12 になる 7（`_edgeInset`）。
 - 破壊的操作（ログアウト・削除）は確認ダイアログを挟む（`account_sheet.dart` の `_confirmSignOut`、`destructive: true`）。
 - 再生時間 `mm:ss`、シークバー、再生操作の並びは RTL でも反転しない（`Directionality(textDirection: TextDirection.ltr)` で固定）。
@@ -85,7 +86,7 @@
 |---|---|---|
 | ダウンロード曲の尺 | ダウンロード記録 `DownloadedTrackRecord.durationMs`（保存時のストリーム尺） | `resolveDuration`（`lib/features/player/domain/duration_resolution.dart`）: ストリーム尺 ＞ 記録 ms ＞ 記録の `track.durationSeconds` ＞ 入口の秒数。記録がある曲では入口へ戻さない（`allowEntryFallback: false`）。どれも無ければ尺なし（推測しない） |
 | 確定尺の反映 | `ResolvedDuration`（ms＋出所） | 報告尺の照合基準（`PlayerController._expectedDurationMs`）・表示・バックエンドへ渡す曲・キュー・シャッフル副本・最近再生を同じ値から作る（`applyResolvedDuration`）。掃除は `applyRecordDurations`（記録と照合できる曲だけ上書き、照合できない曲の尺は消さない） |
-| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない |
+| 端末内の最近再生 | `PlayerController` の `recentTracks`（最大 30、`_maxRecentTracks`） | 再生開始時は確定尺で、未確定なら尺なしで入れ、確定後に更新する。入口の尺をそのまま保存しない。公式履歴との並びは `mergeRecentTracks` が決め、記録オフの間は端末内の再生をすべて先頭に置く（公式に載らないため。#345）。並びは `playbackHistoryProvider` の値にも依存するので、値が変わったら `_applyMergedRecent` で作り直す |
 | 歌詞（取得結果） | `LyricsRepository`（メモリ）＋`LyricsCacheStore`（SharedPreferences、LRU 60 件、キー `lyrics_doc_cache_v2::`） | ヒット 7 日・未ヒット 15 分・一時失敗 3 分（`LyricsRepository` の `hitCacheTtl`／`missCacheTtl`／`transientMissTtl`）。プロバイダ構成を変えたら `LyricsCacheStore.currentProviderSetVersion` を上げる |
 | 歌詞のタイミング補正 | `LyricsOffsetStore`（曲 `lyrics_offset_ms::<videoId>`・動画 `lyrics_video_offset_ms::<videoId>`、設定バックアップ対象外） | 曲ごと・正規曲 ID（`canonicalCurrentTrack`）基準。同期評価は `playbackPosMs + offsetMs`。曲と動画で分けるのはペア曲（`paired`）で実際に動画バックエンド再生中のみ（`videoOnly`・`songOnly`・TV キャスト・オフライン音声フォールバックは曲側を使う）。動画側が未保存（`null`）の間は曲側を引き継ぎ、動画側で調整または 0 に戻した時点で `0` を含め独立保存する。保存範囲は ±10000 ms、スライダーは ±2000 ms（全体の調整は両方 ±5000 ms。違いは意図したもの）。スライダーの範囲外の保存値は丸めず、実際の値と注記を出し、利用者が操作したときだけ変える。自動ペアリング補正（`activeVideoLyricsOffsetMs`）は全体＋曲/動画のクランプ後へ加算する |
 | 非表示にした歌詞 | `HiddenLyricsStore`（キー `hidden_lyrics_v1`、SharedPreferences） | 端末内のみ（設定バックアップ対象外）。Unison は `videoId`＋`unisonLyricsId`、非 Unison は正規化 `videoId`＋プロバイダ＋`syncLevel`・原文行の SHA-256 ハッシュで判定。全公開 API は内部直列チェーンで初回ロード完了を待ってから応答する。自動選択・キャッシュ復元・オフライン埋め込み歌詞から除外し、キャッシュ削除では消さない |
@@ -235,6 +236,7 @@
   - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
   - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
 - ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+- 待機中と実行中の表示（#336）: 進捗の輪（`CircularProgressIndicator`）は実行中（`DownloadsState.isRunning`）だけに出し、待機中（`queued`、再試行待ち・Wi-Fi 待ちを含む）は動かない時計の印（`Icons.schedule_rounded`）にする（キュー行・プレイヤー・曲の行・まとまり・エピソードのボタン共通）。`DownloadsState.isDownloading` は取り消し・二重投入判定のため待機中を含めたままにする。
 
 ---
 
