@@ -425,6 +425,7 @@ iOS デバイス（Impeller + Metal）上で **60fps（<16.6ms/frame）および
 
 - **テーマ宣言フィールドと既定テーマ（`kotone`）**: `kotone.json` の挙動はすべて `preset.rs` の宣言フィールド（`integrated_idle_secs`, `cursor_swipe`, `bar_disable_swipe`, `settings_in_topbar`, `sidebar_under_bar`, `account_menu`, `responsive_mobile`）で制御し、他テーマプリセットへは影響を与えない。
 - **テーマは Kotone に固定（#88、2026-12-22）**: 内蔵テーマは `kotone.json` のみ。設定のテーマ一覧・インストール済み／コミュニティテーマ・テーマファイルの読み込み・テーマリンク（`ytm-rs://theme/…` 等）からのインストールと、歌詞設定の「歌詞の見た目」（他テーマの歌詞スタイル）は廃止。保存キー `theme` / `default_theme` / `lyric_look` と環境変数 `YTM_THEME` は読まず、Kotone 以外を保存していた環境も次回起動から Kotone で開く。設定ファイルの書き出し・取り込みからもこれらのキーを外し、旧ファイルの取り込みではそのキーだけ無視する。ライト/ダーク・アクセントカラー等の色設定は従来どおりで、設定タブ名は「カラー」（英語 Colors、`settings-colours`）。ミニプレイヤーのピルの一行歌詞は旧 Lucid の歌詞スタイルを `assets/pill_lyrics.json` として持つ（テーマではない）。ディスク上のインストール済みテーマファイルは消さず、読み込まないだけ。
+- **カラーモードの既定はダーク（#378）**: 「システム / ライト / ダーク」の 3 択（保存キー `appearance`）。保存値が無い時と読めない値の時はダークで始める。保存済みの値は「システム」を含めて変えない（以前の既定値と選んだ値を区別できないため移行しない）。
 - **ウィンドウ管理・タイトルバー**:
   - クラシックタイトルバー（右上の標準 `— □ ×` 配置）を既定 ON（未保存時 `true`、保存値優先）とする。
   - Windhawk 検出時は `WS_CAPTION` を落とす代わりに `Strip::SystemMenu`（`WS_SYSMENU` のみ除去）を適用し、`WS_CAPTION | WS_THICKFRAME` を維持してタイル型 WM（komorebi 等）の認識・リサイズと互換にする（`YTM_CAPTION_FIX=off` で無効化可能）。
