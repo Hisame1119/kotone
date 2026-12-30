@@ -558,12 +558,20 @@ class DownloadsState {
   bool isDownloaded(String videoId) =>
       videoId.isNotEmpty && items.containsKey(videoId);
 
+  /// Whether a download task for [videoId] is active (`queued` or
+  /// `downloading`). Includes waiting tasks for cancellation and duplicate
+  /// enqueue checks.
   bool isDownloading(String videoId) {
     final task = activeTasks[videoId];
     return task != null &&
         (task.status == DownloadTaskStatus.queued ||
             task.status == DownloadTaskStatus.downloading);
   }
+
+  /// Whether a download task for [videoId] is actively running
+  /// (`DownloadTaskStatus.downloading`), excluding queued/waiting tasks.
+  bool isRunning(String videoId) =>
+      activeTasks[videoId]?.status == DownloadTaskStatus.downloading;
 
   DownloadProgress? taskFor(String videoId) => activeTasks[videoId];
 
