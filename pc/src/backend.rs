@@ -64,6 +64,8 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    /// Remove a song from the account's watch history using its `REMOVE_FROM_HISTORY` tokens.
+    RemoveFromHistory { video_id: String, tokens: Vec<String>, epoch: u64 },
     /// Songs the account uploaded to YouTube Music.
     Uploads,
     /// The signed-in account's name and photo.
@@ -215,6 +217,7 @@ impl Req {
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
+            Req::RemoveFromHistory { .. } => crate::tr!("ui-remove-history"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels { .. } => crate::tr!("settings-channel"),
@@ -694,7 +697,9 @@ pub enum Resp {
     Artist(ArtistPage),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
-    History(Vec<Track>),
+    History(ytm::HistoryList),
+    /// Result of removing a song from watch history; `error` is `None` when confirmed.
+    HistoryRemoved { video_id: String, epoch: u64, error: Option<String> },
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -1342,8 +1347,18 @@ impl std::error::Error for DownloadCancelled {}
 /// between.
 fn request_epoch(req: &Req, current: u64) -> u64 {
     match req {
-        Req::SpeedDial { epoch, .. } => *epoch,
+        Req::SpeedDial { epoch, .. } | Req::RemoveFromHistory { epoch, .. } => *epoch,
         _ => current,
+    }
+}
+
+/// Fallback answer when a `Req::RemoveFromHistory` task panics or is cancelled,
+/// ensuring the UI clears its in-flight guard and shows an error.
+fn history_removed_fallback(video_id: String, epoch: u64) -> Resp {
+    Resp::HistoryRemoved {
+        video_id,
+        epoch,
+        error: Some(crate::tr!("backend-remove-history-failed", error = crate::tr!("backend-unexpected-reply"))),
     }
 }
 
@@ -1817,6 +1832,12 @@ impl Backend {
             Req::SpeedDial { target, pin, key, scope, .. } => Some((target.clone(), *pin, key.clone(), scope.clone())),
             _ => None,
         };
+        // A history removal always answers as `Resp::HistoryRemoved`, panic or
+        // cancellation included, so the UI's in-flight guard never gets stuck.
+        let remove_history = match &req {
+            Req::RemoveFromHistory { video_id, epoch, .. } => Some((video_id.clone(), *epoch)),
+            _ => None,
+        };
         let toggle_generation = ytm::toggle_generation();
         let this = self.clone();
         let t0 = std::time::Instant::now();
@@ -1836,10 +1857,10 @@ impl Backend {
                 Ok(resp) => resp,
                 Err(e) if e.is_panic() => {
                     log::error!("{what}: request panicked");
-                    match (play_gen, subscribe, speed_dial) {
-                        (Some(generation), _, _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None }),
-                        (_, Some((channel_id, on)), _) => Some(Resp::Subscribed { channel_id, on, ok: false }),
-                        (_, _, Some((target, pin, key, scope))) => Some(Resp::SpeedDialChanged {
+                    match (play_gen, subscribe, speed_dial, remove_history) {
+                        (Some(generation), _, _, _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None }),
+                        (_, Some((channel_id, on)), _, _) => Some(Resp::Subscribed { channel_id, on, ok: false }),
+                        (_, _, Some((target, pin, key, scope)), _) => Some(Resp::SpeedDialChanged {
                             target,
                             key,
                             pinned: pin,
@@ -1848,18 +1869,21 @@ impl Backend {
                             refused: false,
                             scope,
                         }),
+                        (_, _, _, Some((video_id, epoch))) => Some(history_removed_fallback(video_id, epoch)),
                         _ => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = crate::tr!("backend-unexpected-reply")))),
                     }
                 }
-                Err(_) => speed_dial.map(|(target, pin, key, scope)| Resp::SpeedDialChanged {
-                    target,
-                    key,
-                    pinned: pin,
-                    synced: false,
-                    error: Some(crate::tr!("backend-unexpected-reply").to_owned()),
-                    refused: false,
-                    scope,
-                }),
+                Err(_) => speed_dial
+                    .map(|(target, pin, key, scope)| Resp::SpeedDialChanged {
+                        target,
+                        key,
+                        pinned: pin,
+                        synced: false,
+                        error: Some(crate::tr!("backend-unexpected-reply").to_owned()),
+                        refused: false,
+                        scope,
+                    })
+                    .or_else(|| remove_history.map(|(video_id, epoch)| history_removed_fallback(video_id, epoch))),
             };
             // An album or playlist load that failed ends too, so its page stops waiting.
             if let Some((id, load)) = collection
@@ -2045,6 +2069,17 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
+                Req::RemoveFromHistory { video_id, tokens, epoch } => match ytm::remove_from_history(api, &tokens, epoch).await {
+                    Ok(()) => Resp::HistoryRemoved { video_id, epoch, error: None },
+                    Err(e) => {
+                        log::warn!("removing history {video_id}: {e:#}");
+                        Resp::HistoryRemoved {
+                            video_id,
+                            epoch,
+                            error: Some(crate::tr!("backend-remove-history-failed", error = e.to_string())),
+                        }
+                    }
+                },
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;
@@ -5618,6 +5653,21 @@ mod phase_c_revise_tests {
         let (shown, is_custom, found, save) = refresh_outcome(Some(set("mine")), &partial, true);
         assert_eq!(lines(&shown), ["mine"], "custom lyrics still stay shown");
         assert!(is_custom && found && !save);
+    }
+
+    #[test]
+    fn history_removal_fallback_reports_error_and_is_not_account_scoped() {
+        let req = Req::RemoveFromHistory { video_id: "vid1".to_owned(), tokens: vec!["tok".to_owned()], epoch: 42 };
+        assert_eq!(request_epoch(&req, 99), 42);
+        let resp = history_removed_fallback("vid1".to_owned(), 42);
+        assert!(!resp.is_account_scoped(), "HistoryRemoved is always delivered so UI checks epoch directly");
+        let Resp::HistoryRemoved { video_id, epoch, error } = resp else {
+            panic!("expected Resp::HistoryRemoved");
+        };
+        assert_eq!(video_id, "vid1");
+        assert_eq!(epoch, 42);
+        let msg = error.expect("fallback must carry an error message");
+        assert!(!msg.is_empty());
     }
 
 }

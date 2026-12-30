@@ -483,6 +483,14 @@ void main() {
       await t.wait();
       expect(offsetOf(keyA), 50);
       expect(offsetOf(keyB), 350);
+
+      // Video-mode offsets are stored separately and must never alter TV cast
+      // offsets (which always play song audio).
+      await store.saveVideoOffsetMs('b', -900);
+      await settings.setVideoOffsetMs(600);
+      await t.wait();
+      expect(offsetOf(keyA), 50);
+      expect(offsetOf(keyB), 350);
     });
 
     castTest('each TV keeps its own timing', (t) async {

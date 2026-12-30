@@ -9,6 +9,7 @@ status-keeping-awake = Đang phát nhạc
 status-removed-queue = Đã xóa khỏi hàng đợi
 status-cleared-queue = Đã xóa hàng đợi
 status-removed-playlist = Đã xóa khỏi danh sách phát
+status-removed-history = Đã xóa khỏi nhật ký
 status-not-added-duplicates =
     { $count ->
        *[other] Không thêm: đã có trong "{ $title }"

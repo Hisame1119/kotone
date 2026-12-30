@@ -58,6 +58,7 @@ ui-suggested-songs = Piese sugerate
 ui-suggested-refresh = Reîncarcă
 ui-suggested-add = Adaugă în acest playlist
 ui-remove-playlist = Elimină din playlist
+ui-remove-history = Elimină din istoric
 ui-save-library = Salvează în bibliotecă
 ui-remove-library = Elimină din bibliotecă
 ui-like = Îmi place

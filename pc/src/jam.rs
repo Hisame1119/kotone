@@ -1,4 +1,4 @@
-//! Listen together ("Jam"): a room on a small relay server (`server/`) that keeps
+//! Listen together ("Jam"): a room on a small relay server (`jam-relay/`) that keeps
 //! everyone on the same song at the same moment.
 //!
 //! No audio goes through the server: each member streams the song from YouTube like
@@ -23,15 +23,15 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::model::Track;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
+const SERVER: &str = "wss://kotone-jam.hisameria.com";
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
 
-/// Link that opens the app (through the website) and joins the room.
+/// Link that opens the app (through the invitation page) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+    format!("https://kotone-jam.hisameria.com/jam/?c={code}")
 }
 
 /// A fresh random room code.
@@ -403,11 +403,18 @@ impl Conn {
         Instant::now() - Duration::from_millis(age as u64)
     }
 
-    async fn run(mut self, mut out: mpsc::UnboundedReceiver<Out>) {
+    async fn run(self, out: mpsc::UnboundedReceiver<Out>) {
+        self.run_with(None, out, Duration::from_secs(2)).await;
+    }
+
+    async fn run_with(mut self, base_override: Option<String>, mut out: mpsc::UnboundedReceiver<Out>, retry_step: Duration) {
         let mut retries = 0;
         loop {
             let started = Instant::now();
-            let end = self.session(&mut out).await;
+            let end = match &base_override {
+                Some(base) => self.session_with_base(base, &mut out).await,
+                None => self.session(&mut out).await,
+            };
             // Drops spread over a long jam shouldn't add up to giving up.
             if started.elapsed() > Duration::from_secs(120) {
                 retries = 0;
@@ -425,15 +432,16 @@ impl Conn {
                 }
                 End::Dropped(e) => {
                     log::warn!("jam: connection dropped: {e}");
-                    // The room survives a few minutes without anyone in it; rejoin it.
-                    self.create = false;
+                    // `self.create` is cleared only once `In::Welcome` arrives, so an
+                    // initial handshake failure (e.g. 429 or timeout) still retries with
+                    // `create=1`, while a drop after joining rejoins the room with `create=0`.
                     retries += 1;
                     if retries > 6 {
                         self.emit(Event::Closed(crate::tr!("jam-connection-lost").to_owned()));
                         return;
                     }
                     self.emit(Event::Reconnecting);
-                    tokio::time::sleep(Duration::from_secs(2 * retries)).await;
+                    tokio::time::sleep(retry_step * retries).await;
                     // Leaving while reconnecting.
                     if matches!(out.try_recv(), Ok(Out::Leave)) || out.is_closed() {
                         return;
@@ -445,6 +453,10 @@ impl Conn {
 
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
+        self.session_with_base(&base, out).await
+    }
+
+    async fn session_with_base(&mut self, base: &str, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let create = if self.create { "1" } else { "0" };
         let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1")]);
         // Through the proxy setting, like everything else.
@@ -657,5 +669,111 @@ mod tests {
         assert_eq!(cap(""), GuestCap::songs(5));
         assert_eq!(cap(r#","guest_waiting":null"#), GuestCap::UNLIMITED);
         assert_eq!(cap(r#","guest_waiting":20"#), GuestCap::songs(20));
+    }
+
+    #[test]
+    fn server_and_share_link_use_kotone_relay() {
+        assert_eq!(SERVER, "wss://kotone-jam.hisameria.com");
+        assert_eq!(share_link("ABC234"), "https://kotone-jam.hisameria.com/jam/?c=ABC234");
+    }
+
+    #[tokio::test]
+    async fn initial_drop_preserves_create_until_welcome() {
+        use base64::Engine as _;
+        use sha1::{Digest as _, Sha1};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen_paths = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_paths_srv = seen_paths.clone();
+
+        let ws_accept = |req: &str| -> String {
+            let ws_key = req
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("sec-websocket-key").then(|| v.trim().to_owned())
+                })
+                .unwrap();
+            let mut hasher = Sha1::new();
+            hasher.update(ws_key.as_bytes());
+            hasher.update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+            let accept = base64::engine::general_purpose::STANDARD.encode(hasher.finalize());
+            format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            )
+        };
+        let write_text_frame = |msg: &str| -> Vec<u8> {
+            let b = msg.as_bytes();
+            let mut f = vec![0x81];
+            if b.len() < 126 {
+                f.push(b.len() as u8);
+            } else {
+                f.push(126);
+                f.extend_from_slice(&(b.len() as u16).to_be_bytes());
+            }
+            f.extend_from_slice(b);
+            f
+        };
+
+        let server = tokio::spawn(async move {
+            let mut buf = [0u8; 2048];
+            // Attempt 1: fail handshake with 429 (simulating transient rate-limit / failure).
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let n = s1.read(&mut buf).await.unwrap();
+            let req1 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req1.lines().next().unwrap_or_default().to_owned());
+            s1.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            drop(s1);
+
+            // Attempt 2: complete WS handshake, send Welcome, then drop without Ended so `run` retries.
+            let (mut s2, _) = listener.accept().await.unwrap();
+            let n = s2.read(&mut buf).await.unwrap();
+            let req2 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req2.lines().next().unwrap_or_default().to_owned());
+            s2.write_all(ws_accept(&req2).as_bytes()).await.unwrap();
+            let welcome = r#"{"t":"welcome","you":"m1","host":"m1","control":false,"queue":true,"members":[{"id":"m1","name":"Host"}],"state":null,"tick":null,"now":1}"#;
+            s2.write_all(&write_text_frame(welcome)).await.unwrap();
+            let _ = s2.shutdown().await;
+            drop(s2);
+
+            // Attempt 3: rejoin after Welcome must send `create=0`, then finish with Ended.
+            let (mut s3, _) = listener.accept().await.unwrap();
+            let n = s3.read(&mut buf).await.unwrap();
+            let req3 = String::from_utf8_lossy(&buf[..n]);
+            seen_paths_srv.lock().unwrap().push(req3.lines().next().unwrap_or_default().to_owned());
+            s3.write_all(ws_accept(&req3).as_bytes()).await.unwrap();
+            s3.write_all(&write_text_frame(r#"{"t":"ended"}"#)).await.unwrap();
+            let _ = s3.shutdown().await;
+        });
+
+        let (_out_tx, out_rx) = mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = unbounded();
+        let conn = Conn {
+            code: "ABC234".into(),
+            create: true,
+            name: "Host".into(),
+            events: ev_tx,
+            wake: Arc::new(|| {}),
+            offset: Arc::new(AtomicI64::new(0)),
+        };
+
+        // Run the full retry loop (`Conn::run_with`) end-to-end.
+        conn.run_with(Some(format!("ws://{addr}")), out_rx, Duration::from_millis(10)).await;
+        server.await.unwrap();
+
+        let paths = seen_paths.lock().unwrap();
+        assert_eq!(paths.len(), 3, "{paths:?}");
+        assert!(paths[0].contains("create=1"), "attempt 1 must create: {}", paths[0]);
+        assert!(paths[1].contains("create=1"), "retry before Welcome must still send create=1: {}", paths[1]);
+        assert!(paths[2].contains("create=0"), "rejoin after Welcome must send create=0: {}", paths[2]);
+
+        let events: Vec<_> = std::iter::from_fn(|| ev_rx.try_recv().ok()).collect();
+        assert!(events.iter().any(|e| matches!(e, Event::Reconnecting)));
+        assert!(events.iter().any(|e| matches!(e, Event::Welcome { .. })));
+        assert!(events.iter().any(|e| matches!(e, Event::Closed(_))));
     }
 }

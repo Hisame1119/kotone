@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -109,8 +111,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     ),
   ];
 
+  static const double _filterBarHorizontalPadding = 14;
+  static const double _filterBarVerticalPadding = 3;
+  static const double _filterChipMinHeight = 34;
+
   final TextEditingController _queryController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final ScrollController _filterScrollController = ScrollController();
+  final Map<YtmSearchFilter, GlobalKey> _filterChipKeys = {
+    for (final f in YtmSearchFilter.values) f: GlobalKey(),
+  };
   YtmSearchFilter _filter = YtmSearchFilter.songs;
   List<YtmTrack> _results = const [];
   bool _hasSearched = false;
@@ -136,6 +146,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       if (query == null) return;
       _queryController.text = query;
       setState(() => _filter = YtmSearchFilter.all);
+      _scrollFilterToStart();
       unawaited(_executeSearch(query));
     });
   }
@@ -199,8 +210,66 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();
     _searchFocusNode.dispose();
+    _filterScrollController.dispose();
     _tvBodyFocusGroupNode.dispose();
     super.dispose();
+  }
+
+  void _scrollFilterIntoView(YtmSearchFilter filter) {
+    if (!mounted || !_filterScrollController.hasClients) return;
+    final chipContext = _filterChipKeys[filter]?.currentContext;
+    if (chipContext == null) return;
+    final renderObject = chipContext.findRenderObject();
+    if (renderObject is! RenderBox || !renderObject.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(renderObject);
+    if (viewport == null) return;
+
+    final position = _filterScrollController.position;
+    final revealLeading = viewport.getOffsetToReveal(renderObject, 0.0).offset;
+    final revealTrailing = viewport.getOffsetToReveal(renderObject, 1.0).offset;
+    final current = position.pixels;
+
+    final double target;
+    if (revealTrailing > revealLeading) {
+      target = revealLeading;
+    } else if (current < revealTrailing) {
+      target = math.min(
+        revealLeading,
+        revealTrailing + _filterBarHorizontalPadding,
+      );
+    } else if (current > revealLeading) {
+      target = math.max(
+        revealTrailing,
+        revealLeading - _filterBarHorizontalPadding,
+      );
+    } else {
+      return;
+    }
+
+    _animateFilterScrollTo(
+      target.clamp(position.minScrollExtent, position.maxScrollExtent),
+    );
+  }
+
+  void _scrollFilterToStart() {
+    if (!mounted || !_filterScrollController.hasClients) return;
+    _animateFilterScrollTo(_filterScrollController.position.minScrollExtent);
+  }
+
+  void _animateFilterScrollTo(double target) {
+    final position = _filterScrollController.position;
+    if ((position.pixels - target).abs() < 0.5) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _filterScrollController.jumpTo(target);
+      return;
+    }
+    unawaited(
+      _filterScrollController.animateTo(
+        target,
+        duration: AppMotion.fast,
+        curve: AppMotion.standard,
+      ),
+    );
   }
 
   Future<void> _executeSearch(String rawQuery) async {
@@ -539,84 +608,125 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _buildFilterBar() {
+    final surface = context.kotoneTheme;
+    final baseTextStyle = DefaultTextStyle.of(context).style;
     return SizedBox(
-      height: 50,
-      child: ListView.separated(
-        // 見た目のピルは高さ 34 のまま、タップ領域は 44（上下 3 の余白で
-        // 列の高さ 50 に収める）
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      key: const Key('search_filter_bar'),
+      width: double.infinity,
+      child: SingleChildScrollView(
+        controller: _filterScrollController,
         scrollDirection: Axis.horizontal,
-        itemCount: YtmSearchFilter.values.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final surface = context.kotoneTheme;
-          final f = YtmSearchFilter.values[index];
-          final selected = f == _filter;
-          final filterLabel = _searchFilterLabel(context.l10n, f);
-          void selectFilter() {
-            _dismissKeyboard();
-            if (_filter == f) return;
-            setState(() => _filter = f);
-            if (_queryController.text.trim().isNotEmpty) {
-              unawaited(_executeSearch(_queryController.text));
-            }
-          }
+        // Keep the visual pill at least 34pt tall while the tap target stays
+        // >= 44pt (3pt vertical padding keeps the bar 50pt tall at default
+        // text scale and lets it expand with larger text).
+        padding: const EdgeInsets.symmetric(
+          horizontal: _filterBarHorizontalPadding,
+          vertical: _filterBarVerticalPadding,
+        ),
+        child: Row(
+          children: [
+            for (var i = 0; i < YtmSearchFilter.values.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _buildFilterChip(
+                context,
+                surface,
+                baseTextStyle,
+                YtmSearchFilter.values[i],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
-          return MinTapTarget(
-            onTap: selectFilter,
-            semanticLabel: filterLabel,
-            selected: selected,
-            child: SizedBox(
-              height: 34,
-              child: Tooltip(
-                message: filterLabel,
-                child: TactileScaleTap(
-                  pressedScale: 0.92,
-                  child: AnimatedContainer(
-                    duration: AppMotion.fast,
-                    curve: AppMotion.standard,
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? surface.accent.withValues(
-                              alpha: surface.isDark ? 0.24 : 0.16,
-                            )
-                          : surface.fill(0.08),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: selected
-                            ? surface.accent.withValues(alpha: 0.60)
-                            : surface.hairline(0.12),
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(999),
-                        onTap: selectFilter,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          child: Icon(
-                            _filterIcon(f),
-                            size: 18,
-                            color: selected
-                                ? (surface.isDark
-                                      ? surface.foreground
-                                      : surface.accent)
-                                : surface.fg(0.70),
-                          ),
+  Widget _buildFilterChip(
+    BuildContext context,
+    KotoneSurfaceTheme surface,
+    TextStyle baseTextStyle,
+    YtmSearchFilter f,
+  ) {
+    final selected = f == _filter;
+    final filterLabel = _searchFilterLabel(context.l10n, f);
+    final foregroundColor = selected
+        ? (surface.isDark ? surface.foreground : surface.accent)
+        : surface.fg(0.70);
+    void selectFilter() {
+      _dismissKeyboard();
+      if (_filter == f) {
+        _scrollFilterIntoView(f);
+        return;
+      }
+      setState(() => _filter = f);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _filter == f) _scrollFilterIntoView(f);
+      });
+      if (_queryController.text.trim().isNotEmpty) {
+        unawaited(_executeSearch(_queryController.text));
+      }
+    }
+
+    return KeyedSubtree(
+      key: _filterChipKeys[f],
+      child: MinTapTarget(
+        key: Key('search_filter_${f.name}'),
+        onTap: selectFilter,
+        semanticLabel: filterLabel,
+        selected: selected,
+        child: TactileScaleTap(
+          pressedScale: 0.92,
+          child: AnimatedContainer(
+            duration: AppMotion.fast,
+            curve: AppMotion.standard,
+            constraints: const BoxConstraints(minHeight: _filterChipMinHeight),
+            decoration: BoxDecoration(
+              color: selected
+                  ? surface.accent.withValues(
+                      alpha: surface.isDark ? 0.24 : 0.16,
+                    )
+                  : surface.fill(0.08),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: selected
+                    ? surface.accent.withValues(alpha: 0.60)
+                    : surface.hairline(0.12),
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: selectFilter,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(_filterIcon(f), size: 18, color: foregroundColor),
+                      const SizedBox(width: 6),
+                      AnimatedDefaultTextStyle(
+                        duration: AppMotion.fast,
+                        curve: AppMotion.standard,
+                        style: baseTextStyle.copyWith(
+                          fontSize: 12.5,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                          color: foregroundColor,
                         ),
+                        child: Text(filterLabel, maxLines: 1, softWrap: false),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
