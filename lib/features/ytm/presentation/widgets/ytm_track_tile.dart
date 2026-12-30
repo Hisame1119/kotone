@@ -20,6 +20,7 @@ import '../../domain/ytm_episode_models.dart';
 import '../../domain/ytm_metadata_utils.dart';
 import '../../domain/ytm_models.dart';
 import '../providers/ytm_providers.dart';
+import 'explicit_badge.dart';
 import 'ytm_artwork.dart';
 import 'library_collection_menu.dart';
 import 'ytm_browse_sheet.dart';
@@ -138,6 +139,7 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
       ),
     );
     final isPlaying = track.isPlayable && currentVideoId == track.videoId;
+    final showExplicit = track.isExplicit && track.isPlayable;
     final subtitleText = ytmTrackSubtitle(track);
     final surface = context.kotoneTheme;
 
@@ -254,12 +256,21 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                 ),
               ),
               if (subtitleText.isNotEmpty ||
+                  showExplicit ||
                   isDownloaded ||
                   isRunning ||
                   isWaiting) ...[
                 const SizedBox(height: 2),
                 Row(
                   children: [
+                    if (showExplicit) ...[
+                      const ExplicitBadge(size: 13),
+                      if (isDownloaded ||
+                          isRunning ||
+                          isWaiting ||
+                          subtitleText.isNotEmpty)
+                        const SizedBox(width: 4),
+                    ],
                     if (isDownloaded) ...[
                       Icon(
                         Icons.download_done_rounded,
