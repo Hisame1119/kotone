@@ -487,5 +487,46 @@ void main() {
       expect(await store.loadOffsetMs('track_A'), 0);
       expect(await store.loadOffsetMs('track_B'), 200);
     });
+
+    test('persists song and video offsets separately and distinguishes unset null from explicit 0', () async {
+      SharedPreferences.setMockInitialValues({
+        'lyrics_offset_ms::track_A': 300,
+      });
+      final store = LyricsOffsetStore();
+
+      expect(await store.loadOffsetMs('track_A'), 300);
+      expect(await store.loadVideoOffsetMs('track_A'), isNull);
+      expect(await store.loadOffsets('track_A'), (
+        songOffsetMs: 300,
+        videoOffsetMs: null,
+      ));
+
+      await store.saveVideoOffsetMs('track_A', -450);
+      expect(await store.loadOffsetMs('track_A'), 300);
+      expect(await store.loadVideoOffsetMs('track_A'), -450);
+      expect(await store.loadOffsets('track_A'), (
+        songOffsetMs: 300,
+        videoOffsetMs: -450,
+      ));
+
+      await store.saveOffsetMs('track_A', 120);
+      expect(await store.loadOffsetMs('track_A'), 120);
+      expect(await store.loadVideoOffsetMs('track_A'), -450);
+
+      // Resetting video offset stores 0 explicitly rather than removing the key.
+      await store.resetVideoOffsetMs('track_A');
+      expect(await store.loadVideoOffsetMs('track_A'), 0);
+      expect(await store.loadOffsetMs('track_A'), 120);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('lyrics_video_offset_ms::track_A'), isTrue);
+      expect(prefs.getInt('lyrics_video_offset_ms::track_A'), 0);
+
+      // Empty keys return defaults without writing.
+      expect(await store.loadVideoOffsetMs('   '), isNull);
+      expect(await store.loadOffsets(''), (
+        songOffsetMs: 0,
+        videoOffsetMs: null,
+      ));
+    });
   });
 }
