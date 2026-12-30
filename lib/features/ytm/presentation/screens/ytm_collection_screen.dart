@@ -23,6 +23,7 @@ import '../widgets/ytm_artwork.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../data/ytm_playlist_api.dart';
+import '../../data/ytm_podcast_parser.dart';
 import '../widgets/downloaded_mark.dart';
 import '../widgets/library_collection_menu.dart';
 import '../widgets/ytm_browse_sheet.dart';
@@ -408,8 +409,9 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
     final isPlaylist =
         YtmItemType.fromBrowseId(widget.args.browseId) != YtmItemType.album;
     final artistNames = _header.artists.map((a) => a.name).join('、');
-    final subtitle = widget.args.subtitle?.trim().isNotEmpty ?? false
-        ? widget.args.subtitle
+    final listingSubtitle = _listingSubtitle;
+    final subtitle = listingSubtitle?.trim().isNotEmpty ?? false
+        ? listingSubtitle
         : (artistNames.isNotEmpty ? artistNames : null);
     final added = await ref
         .read(downloadControllerProvider.notifier)
@@ -588,7 +590,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                       title: displayTitle,
                       browseId: widget.args.browseId,
                       artworkUrl: widget.args.artworkUrl,
-                      subtitle: widget.args.subtitle,
+                      subtitle: _listingSubtitle,
                       itemType: widget.args.isPlaylist
                           ? YtmItemType.playlist
                           : YtmItemType.album,
@@ -624,7 +626,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                       : LibraryCollectionKind.album),
                             title: displayTitle,
                             browseId: widget.args.browseId,
-                            subtitle: widget.args.subtitle,
+                            subtitle: _listingSubtitle,
                             artworkUrl: headerArt,
                             downloadedCollectionId:
                                 widget.args.downloadedCollectionId,
@@ -1417,6 +1419,15 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
 
   String get _playlistId => bareYtmPlaylistId(widget.args.browseId);
 
+  bool get _isSavedEpisodes =>
+      _playlistId.toUpperCase() == YtmPodcastParser.watchLaterPlaylistId;
+
+  /// Subtitle carried over from the listing that opened this page. Dropped for
+  /// the saved episodes: there it is an episode count that can differ from the
+  /// count of the page itself (#344).
+  String? get _listingSubtitle =>
+      _isSavedEpisodes ? null : widget.args.subtitle;
+
   /// 操作を 1 つ送る。画面は先に更新済みで、失敗したら取り直して戻す。
   Future<void> _mutate(
     String failureMessage,
@@ -1491,11 +1502,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
       for (final a in _header.artists)
         if (a.hasPage) a,
     ];
-    final subtitle = artists.isEmpty
-        ? (widget.args.subtitle?.trim().isNotEmpty ?? false
-              ? widget.args.subtitle!.trim()
-              : _header.subtitle)
-        : _header.subtitle;
+    final listingSubtitle = _listingSubtitle?.trim() ?? '';
+    final subtitle = _isSavedEpisodes
+        ? null
+        : (artists.isEmpty && listingSubtitle.isNotEmpty
+              ? listingSubtitle
+              : _header.subtitle);
     final count = _itemCountLabel(context.l10n);
     return [
       if (artists.isNotEmpty) ...[
