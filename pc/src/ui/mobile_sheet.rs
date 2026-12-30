@@ -16,6 +16,7 @@ pub enum MobileSheet {
         album: Option<String>,
         liked: bool,
         remove: Option<widgets::PlaylistRemove>,
+        remove_history: bool,
         queued: Option<usize>,
     },
     Collection {
@@ -74,6 +75,22 @@ impl MobileSheet {
             MobileSheet::LyricSource { .. } => "lyric-source",
             MobileSheet::LyricsSettings { .. } => "lyrics-settings",
             MobileSheet::Shelf { .. } => "shelf",
+        }
+    }
+
+    /// The parent sheet a sub-page returns to, or `None` for a top-level sheet.
+    pub(super) fn parent(&self) -> Option<Self> {
+        match self {
+            MobileSheet::LyricSource { track } | MobileSheet::LyricsSettings { track } => {
+                Some(MobileSheet::NowPlayingOptions { track: track.clone() })
+            }
+            MobileSheet::Song { .. }
+            | MobileSheet::Collection { .. }
+            | MobileSheet::Artist { .. }
+            | MobileSheet::Account
+            | MobileSheet::NowPlayingOptions { .. }
+            | MobileSheet::Tile { .. }
+            | MobileSheet::Shelf { .. } => None,
         }
     }
 
@@ -251,10 +268,12 @@ fn sheet_value_row(ui: &mut Ui, glyph: char, label: &str, value: &str) -> bool {
     resp.clicked()
 }
 
-/// A sheet switch row; the whole row toggles.
+/// A sheet switch row; the whole row toggles. A label too long to end before the switch
+/// wraps, and the row grows with it.
 fn sheet_switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let w = ui.available_width().max(120.0);
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
+    let g = widgets::galley_wrapped_based(ui, label, theme::regular(14.0), theme::text(), (w - 76.0).max(40.0), usize::MAX, widgets::ui_base());
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0_f32.max(g.size().y + 24.0)), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
@@ -263,7 +282,6 @@ fn sheet_switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.01 {
         ui.painter().rect_filled(r, 10.0, theme::glass(0.08 * h));
     }
-    let g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), (w - 76.0).max(40.0));
     ui.painter().galley(pos2(r.left() + 16.0, r.center().y - g.size().y / 2.0), g, theme::text());
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
     let track = Rect::from_center_size(pos2(r.right() - 30.0, r.center().y), vec2(40.0, 23.0));
@@ -290,6 +308,7 @@ pub fn from_card(c: &crate::model::Card) -> MobileSheet {
             album: c.album.clone(),
             liked: false,
             remove: None,
+            remove_history: false,
             queued: None,
         },
         Target::Artist(id) => MobileSheet::Artist { id: id.clone(), name: c.title.clone(), thumbs: c.thumbs.clone() },
@@ -396,10 +415,6 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     let Some(sheet) = app.mobile_sheet.clone().or_else(|| ctx.data(|d| d.get_temp::<MobileSheet>(last_id))) else {
         return;
     };
-
-    if open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.mobile_sheet = None;
-    }
 
     let mut close_now = false;
     let now = ctx.input(|i| i.time);
@@ -566,8 +581,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                 (closed, toggled_like)
             };
 
+            let parent = sheet.parent();
             match sheet {
-                MobileSheet::Song { track, album, liked, remove, queued } => {
+                MobileSheet::Song { track, album, liked, remove, remove_history, queued } => {
                     use super::menu_model::{Ctx, Id, Kind, Surface, build};
                     let (closed, toggled_like) = header(&mut body, &track.thumbs, false, &track.title, &track.artist_line(), Some((&track, liked)));
                     if closed {
@@ -583,6 +599,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         album: track.album.as_ref().and_then(|a| a.id.as_ref()).is_some_and(|aid| album.as_deref() != Some(aid.as_str())),
                         artist: track.artists.iter().any(|a| a.id.is_some()),
                         remove_playlist: remove.is_some(),
+                        remove_history,
                         queued: queued.is_some(),
                         pin: app.pin_state_of(&format!("v:{}", track.id)),
                         ..Default::default()
@@ -641,6 +658,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                                         });
                                     }
                                 }
+                                Id::RemoveHistory => app.actions.push(Action::RemoveFromHistory(track.id.clone())),
                                 Id::RemoveQueue => {
                                     if let Some(qi) = queued {
                                         app.actions.push(Action::QueueRemove(qi));
@@ -962,7 +980,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
+                        app.mobile_sheet = parent.clone();
                     }
                     body.add_space(6.0);
                     let mut pick = None;
@@ -991,7 +1009,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         close_now = true;
                     }
                     if sheet_row(&mut body, icon::CHEVRON_LEFT, crate::tr!("nav-back")) {
-                        app.mobile_sheet = Some(MobileSheet::NowPlayingOptions { track: track.clone() });
+                        app.mobile_sheet = parent.clone();
                     }
                     body.add_space(6.0);
                     egui::ScrollArea::vertical().id_salt("ms-lyric-settings").auto_shrink(false).show(&mut body, |ui| {
@@ -1041,9 +1059,154 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
     }
 }
 
+/// What a menu's switch row has to keep to, for the sheet's and the desktop menu's.
+#[cfg(test)]
+pub(super) mod switch_row_checks {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Shape};
+
+    use super::*;
+
+    type Row = fn(&mut Ui, &str, &mut bool);
+
+    struct Drawn {
+        row: Rect,
+        label: Rect,
+        track: Rect,
+        rows: usize,
+        cut: bool,
+    }
+
+    fn draw(ctx: &egui::Context, row: Row, width: f32, label: &str, on: &mut bool, events: Vec<Event>) -> Drawn {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let mut area = Rect::NOTHING;
+        let mut out = ctx.run_ui(RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ui| {
+            let max = Rect::from_min_size(pos2(20.0, 20.0), vec2(width, 500.0));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(max));
+            row(&mut ui, label, on);
+            area = ui.min_rect();
+        });
+        out.textures_delta.clear();
+        let mut texts = out.shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t) } else { None });
+        let text = texts.next().expect("a label");
+        assert!(texts.next().is_none(), "one label");
+        // The row's hover ground is as wide as the row; the switch's track isn't.
+        let track = out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Rect(r) if r.rect.width() < 60.0 => Some(r.rect),
+            _ => None,
+        });
+        Drawn {
+            row: area,
+            label: Rect::from_min_size(text.pos, text.galley.size()).union(text.visual_bounding_rect()),
+            track: track.expect("a switch"),
+            rows: text.galley.rows.len(),
+            cut: widgets::is_elided(&text.galley, label),
+        }
+    }
+
+    /// `row`, `width` wide and `height` tall for a label of one line.
+    pub fn check(row: Row, width: f32, height: f32) {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        ctx.run_ui(RawInput::default(), |_| {}).textures_delta.clear();
+        let fits = |label: &str| {
+            let d = draw(&ctx, row, width, label, &mut false, vec![]);
+            assert!(d.label.right() < d.track.left(), "{label:?} runs under its switch: {:?} {:?}", d.label, d.track);
+            assert!(!d.cut, "{label:?} is cut short");
+            assert!(d.row.contains_rect(d.label), "{label:?} leaves its row: {:?} {:?}", d.label, d.row);
+            assert!((d.track.center().y - d.row.center().y).abs() < 1.0, "{label:?}: the switch is off the middle");
+            d
+        };
+
+        let mut labels = crate::i18n::in_every_language("player-low-power", &[]);
+        labels.extend(crate::i18n::in_every_language("settings-romanization", &[]));
+        labels.extend(crate::i18n::in_every_language("player-translation", &[]));
+        for language in crate::i18n::LANGUAGES {
+            let name = crate::i18n::lyrics_name(language.lyrics);
+            labels.extend(crate::i18n::in_every_language("player-translation-language", &[("language", name.as_ref())]));
+        }
+        for label in &labels {
+            fits(label);
+        }
+
+        // Longer than any of them: Japanese, a word with no spaces, and right to left.
+        for label in [
+            "省電力モード（簡易背景・軽量アニメーション）と背景のぼかしの停止",
+            "Energiesparmodusbenachrichtigungseinstellungenübersicht",
+            "وضع توفير الطاقة مع خلفية بسيطة ورسوم متحركة خفيفة وبدون تمويه",
+        ] {
+            assert!(fits(label).rows > 1, "{label:?} wraps");
+        }
+
+        let short = fits("Short");
+        assert_eq!((short.rows, short.row.height()), (1, height), "a label that fits keeps its row's height");
+
+        // The whole of a taller row toggles, its last line too.
+        let label = "Low power mode (simple background, light animation)";
+        let tall = fits(label);
+        assert!(tall.rows > 1 && tall.row.height() > height);
+        let at = pos2(tall.row.left() + 20.0, tall.row.bottom() - 3.0);
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut on = false;
+        draw(&ctx, row, width, label, &mut on, vec![Event::PointerMoved(at)]);
+        draw(&ctx, row, width, label, &mut on, vec![button(true)]);
+        draw(&ctx, row, width, label, &mut on, vec![button(false)]);
+        assert!(on, "a press on the last line toggles");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sub_sheets_return_to_now_playing_options_and_top_level_sheets_have_no_parent() {
+        let track = Track { id: "vid1".into(), title: "Song".into(), ..Track::default() };
+        for sub in [
+            MobileSheet::LyricSource { track: track.clone() },
+            MobileSheet::LyricsSettings { track: track.clone() },
+        ] {
+            match sub.parent() {
+                Some(MobileSheet::NowPlayingOptions { track: parent_track }) => assert_eq!(parent_track.id, "vid1"),
+                _ => panic!("expected NowPlayingOptions parent for {}", sub.variant_name()),
+            }
+        }
+        for top in [
+            MobileSheet::Song { track: track.clone(), album: None, liked: false, remove: None, remove_history: false, queued: None },
+            MobileSheet::Collection {
+                id: "PL1".into(),
+                title: "P".into(),
+                subtitle: String::new(),
+                thumbs: vec![],
+                is_album: false,
+                owned: false,
+                editable: false,
+                saved: false,
+            },
+            MobileSheet::Artist { id: "UC1".into(), name: "A".into(), thumbs: vec![] },
+            MobileSheet::Account,
+            MobileSheet::NowPlayingOptions { track },
+            MobileSheet::Tile {
+                card: crate::model::Card {
+                    title: "T".into(),
+                    subtitle: String::new(),
+                    thumbs: vec![],
+                    target: Target::Playlist("PL1".into()),
+                    round: false,
+                    links: vec![],
+                    album: None,
+                },
+            },
+            MobileSheet::shelf("Home".into(), "Home".into()),
+        ] {
+            assert!(top.parent().is_none(), "top-level sheet {} must have no parent", top.variant_name());
+        }
+    }
+
+    #[test]
+    fn a_switch_rows_label_stays_clear_of_its_switch() {
+        // A 360 pt window, less the sheet's margins (10) and its padding (16).
+        switch_row_checks::check(sheet_switch_row, 360.0 - 2.0 * 10.0 - 2.0 * 16.0, 44.0);
+    }
 
     #[test]
     fn shelf_sheet_carries_full_title_and_raw_hide_key_separately() {

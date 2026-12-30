@@ -37,6 +37,7 @@ ui-add-queue = 再生キューに追加
 ui-remove-queue = 再生キューから削除
 ui-add-playlist = プレイリストに追加
 ui-remove-playlist = プレイリストから削除
+ui-remove-history = 履歴から削除
 ui-save-library = ライブラリに保存
 ui-remove-library = ライブラリから削除
 ui-like = 高評価

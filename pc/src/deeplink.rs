@@ -1,6 +1,6 @@
-//! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
-//! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
-//! links (`link::parse`), which take a shared theme's link too (`ytm-rs://theme/ID`).
+//! Links the app is launched with: jam links (`kotone://jam/CODE`,
+//! `https://kotone-jam.hisameria.com/jam/?c=CODE`, plus `ytm-rs://jam/CODE` for
+//! compatibility) and YouTube Music or YouTube links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
 //! instance is already running, the new one hands the link over a named pipe (a Unix
@@ -30,7 +30,8 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+/// `kotone://jam/CODE[/]` (`ytm-rs://` kept for compatibility, any case) or the
+/// https share link (`https://kotone-jam.hisameria.com/jam/?c=CODE` or `/jam/CODE`).
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
@@ -49,13 +50,19 @@ pub fn parse(arg: &str) -> Option<String> {
         return query_param(query, "c").and_then(normalize);
     }
     if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
-        let (path, query) = rest.split_once('?')?;
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let lower = path.to_ascii_lowercase();
-        let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "grapedjuice.github.io/ytm-rs/jam" {
-            return None;
+        let trimmed = lower.trim_end_matches('/').trim_end_matches("/index.html");
+        if trimmed == "kotone-jam.hisameria.com/jam" {
+            return query_param(query, "c").and_then(normalize);
         }
-        return query_param(query, "c").and_then(normalize);
+        if let Some(code) = trimmed.strip_prefix("kotone-jam.hisameria.com/jam/")
+            && !code.is_empty()
+            && !code.contains('/')
+        {
+            return normalize(code);
+        }
+        return None;
     }
     None
 }
@@ -475,19 +482,24 @@ mod tests {
 
     #[test]
     fn app_protocol() {
+        assert_eq!(parse("kotone://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("kotone://jam/JMAB-C234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("kotone://jam/abc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("KOTONE://JAM/aBc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("\"kotone://jam/ABC234\"").as_deref(), Some("ABC234"));
+        assert_eq!(parse("kotone://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        // Backwards compatibility with ytm-rs:// links (see pc/NOTICE).
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
-        assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        assert_eq!(parse("YTM-RS://JAM/?c=xyz789").as_deref(), Some("XYZ789"));
     }
 
     #[test]
     fn share_link() {
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/?c=ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam?c=abc234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://kotone-jam.hisameria.com/jam/JMAB-C234/").as_deref(), Some("ABC234"));
     }
 
     #[test]
@@ -496,15 +508,17 @@ mod tests {
             "",
             "%1",
             "ABC234",
-            "ytm-rs://jam/",
-            "ytm-rs://jam/ABC23",      // too short
-            "ytm-rs://jam/ABC2345",    // too long
-            "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
-            "ytm-rs://jam/ABC234/xyz", // extra path
-            "ytm-rs://room/ABC234",
-            "https://example.com/ytm-rs/jam/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
-            "https://grapedjuice.github.io/ytm-rs/jam/",
+            "kotone://jam/",
+            "kotone://jam/ABC23",      // too short
+            "kotone://jam/ABC2345",    // too long
+            "kotone://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
+            "kotone://jam/ABC234/xyz", // extra path
+            "kotone://room/ABC234",
+            "https://example.com/jam/?c=ABC234",
+            "https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234",
+            "https://kotone-jam.hisameria.com/?c=ABC234",
+            "https://kotone-jam.hisameria.com/jam/",
+            "https://kotone-jam.hisameria.com/jam/ABC234/xyz",
             "--login",
         ] {
             assert_eq!(parse(bad), None, "{bad}");

@@ -763,6 +763,9 @@ impl App {
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
+        if report {
+            self.recently_removed_history.remove(&track.id);
+        }
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
@@ -1091,6 +1094,7 @@ impl App {
                 track
             }
         };
+        self.recently_removed_history.remove(&shown.id);
         self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {

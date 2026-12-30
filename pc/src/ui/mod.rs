@@ -388,6 +388,8 @@ pub enum Action {
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
+    /// Remove a song (by video ID) from the account's watch history.
+    RemoveFromHistory(String),
     /// The playlist row a queued song was played from, to take out of that playlist.
     RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
@@ -733,6 +735,12 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    /// Feedback tokens that remove each removable history song (`REMOVE_FROM_HISTORY`).
+    history_remove_tokens: HashMap<String, Vec<String>>,
+    /// History removals currently in flight, to avoid duplicate sends.
+    history_removing: HashSet<String>,
+    /// Recently confirmed history removals (kept for 60s to absorb server propagation lag).
+    recently_removed_history: HashMap<String, std::time::Instant>,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1682,6 +1690,9 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            history_remove_tokens: HashMap::new(),
+            history_removing: HashSet::new(),
+            recently_removed_history: HashMap::new(),
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -2600,6 +2611,17 @@ impl App {
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
 
+    /// Whether the PC player bar stays where it is while Now playing is up ("Always show the
+    /// mini player"), instead of tucking away. Not over a video that has the full screen.
+    pub(super) fn bar_pinned_in_np(&self) -> bool {
+        let look = self.look();
+        self.keep_mini_in_np
+            && look.now_playing.integrated_controls
+            && look.app.sidebar_under_bar
+            && look.chrome.player_bar == crate::preset::PlayerBar::Floating
+            && !(self.fullscreen && self.video_full && self.shown_video().is_some())
+    }
+
     pub(super) fn responsive_tier(&self) -> ResponsiveTier {
         if self.look().app.responsive_mobile {
             self.responsive_tier.unwrap_or(ResponsiveTier::Wide)
@@ -3310,14 +3332,16 @@ impl eframe::App for App {
         }
         let mut floating_slot = None;
         let hide_bar = look.chrome.hide_bar_in_np;
-        let bar_slide = if hide_bar && eff_np > 0.001 { (self.bar_height() + 20.0) * eff_np } else { 0.0 };
         let bar_fade = if hide_bar && eff_np > 0.001 { (1.0 - eff_np * 1.8).clamp(0.0, 1.0) } else { 1.0 };
         let hero_hide_thumb = look.cover.hero_transition && eff_np > 0.001 && eff_np < 0.999 && self.shown_video().is_none();
-        shell::set_bar_transition(&ctx, bar_slide, hero_hide_thumb);
+        let pc_bar = np_bar_motion(eff_np, hide_bar, self.bar_pinned_in_np(), self.bar_height() + 20.0);
+        let pinned = pc_bar.song.is_some();
+        shell::set_bar_transition(&ctx, pc_bar.slide, hero_hide_thumb);
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. Unless the theme hides the bar in now playing,
-        // the bar goes on a layer of its own kept just above it.
-        let over_np = (!self.fullscreen && !hide_bar && eff_np > 0.001).then(layers::player_bar);
+        // the bar goes on a layer of its own kept just above it. So does a bar the user keeps
+        // up there, in full screen too.
+        let over_np = (pinned || (!self.fullscreen && !hide_bar && eff_np > 0.001)).then(layers::player_bar);
         let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
         let tier = if app_style.responsive_mobile {
             let compact_pt = shell::desktop_bar_compact_threshold(look, self.tempo_on);
@@ -3388,15 +3412,11 @@ impl eframe::App for App {
         let bar_tier_slide = (self.bar_height() + 24.0) * compact_t;
         let bar_tier_fade = 1.0 - compact_t;
         let overlay_bar = floating && app_style.sidebar_under_bar && compact_t < 0.999;
-        if !self.fullscreen && !(hide_bar && eff_np >= 0.999) && compact_t < 0.999 {
+        if (pinned || (!self.fullscreen && !(hide_bar && eff_np >= 0.999))) && compact_t < 0.999 {
             if overlay_bar {
                 // Skip `Panel::bottom("player")` so the left sidebar and page extend to
                 // `screen.bottom()` and the floating bar overlays both with frosted glass.
-                let [mx, my] = look.chrome.bar_margin;
-                floating_slot = Some(egui::Rect::from_min_max(
-                    egui::pos2(screen.left() + mx, screen.bottom() - my - look.chrome.bar_height),
-                    egui::pos2(screen.right() - mx, screen.bottom() - my),
-                ));
+                floating_slot = Some(shell::floating_bar_slot(look, screen));
             } else {
                 let pages = theme::set_mode(&ctx, bar_light);
                 let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -3444,9 +3464,9 @@ impl eframe::App for App {
                                 shell::player_bar(self, &mut bar, now)
                             }
                             None => {
-                                let r = ui.max_rect().translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
+                                let r = ui.max_rect().translate(egui::vec2(0.0, pc_bar.slide + bar_tier_slide));
                                 let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                                bar.multiply_opacity(pc_bar.fade * bar_tier_fade);
                                 if compact {
                                     bar.visuals_mut().disabled_alpha = 1.0;
                                     bar.disable();
@@ -3652,34 +3672,36 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         if let Some(r) = floating_slot {
-            let shifted = r.translate(egui::vec2(0.0, bar_slide + bar_tier_slide));
+            let shifted = r.translate(egui::vec2(0.0, pc_bar.slide + bar_tier_slide));
             if overlay_bar && over_np.is_none() {
                 let pages = theme::set_mode(&ctx, bar_light);
                 egui::Area::new(layers::floating_bar().id)
                     .order(layers::floating_bar().order)
                     .constrain(false)
+                    // Taking over from the pinned bar as Now playing closes, it mustn't blink.
+                    .fade_in(false)
                     .fixed_pos(shifted.min)
                     .interactable(np <= 0.001 && !compact)
                     .show(&ctx, |ui| {
                         ui.set_clip_rect(screen);
-                        ui.multiply_opacity(bar_fade * bar_tier_fade);
+                        ui.multiply_opacity(pc_bar.fade * bar_tier_fade);
                         if bar_light != light {
                             ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
                         let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(shifted));
                         bar.set_clip_rect(screen);
-                        shell::floating_bar(self, &mut bar, shifted, now);
+                        shell::floating_bar(self, &mut bar, shifted, now, None);
                     });
                 theme::set_mode(&ctx, pages);
             } else {
                 let mut builder = egui::UiBuilder::new().max_rect(shifted);
                 if let Some(layer) = over_np {
                     builder = builder.layer_id(layer);
-                    bar_layer_state(&ctx, layer, shell::floating_rect(self.look(), shifted));
+                    bar_layer_state(&ctx, layer, shell::floating_bar_rect(self, &ctx, shifted));
                 }
                 let mut bar = ui.new_child(builder);
                 bar.set_clip_rect(screen);
-                bar.multiply_opacity(bar_fade * bar_tier_fade);
+                bar.multiply_opacity(pc_bar.fade * bar_tier_fade);
                 if compact {
                     bar.visuals_mut().disabled_alpha = 1.0;
                     bar.disable();
@@ -3688,9 +3710,14 @@ impl eframe::App for App {
                 if bar_light != light {
                     bar.style_mut().visuals = ctx.global_style().visuals.clone();
                 }
-                shell::floating_bar(self, &mut bar, shifted, now);
+                shell::floating_bar(self, &mut bar, shifted, now, pc_bar.song);
                 theme::set_mode(&ctx, pages);
             }
+        }
+        if over_np.is_none() || compact {
+            // Back under the page's own bar, or leaving for Compact: its layer mustn't keep
+            // the pointer from what's there now (see `layers`).
+            layers::retire_closed_overlay(&ctx, layers::player_bar());
         }
         // Settings, over the pages; the player bar below it stays in reach. Now playing
         // opening over it closes it.
@@ -4809,10 +4836,88 @@ pub fn initial_min_size(_data_dir: &std::path::Path) -> [f32; 2] {
     crate::effective_min_size(crate::preset::get(crate::preset::DEFAULT_ID).app.responsive_mobile)
 }
 
+/// How the PC player bar stands while Now playing is `eff_np` of the way up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct NpBarMotion {
+    /// How far it has slid down.
+    slide: f32,
+    fade: f32,
+    /// Pinned over Now playing: how much of its song part still shows.
+    song: Option<f32>,
+}
+
+/// `travel`: how far it slides to be out of the way. A `pinned` bar stays put and only its
+/// song part goes, since Now playing shows the song itself.
+fn np_bar_motion(eff_np: f32, hide_bar: bool, pinned: bool, travel: f32) -> NpBarMotion {
+    if eff_np <= 0.001 {
+        return NpBarMotion { slide: 0.0, fade: 1.0, song: None };
+    }
+    let gone = (1.0 - eff_np * 1.8).clamp(0.0, 1.0);
+    if pinned {
+        NpBarMotion { slide: 0.0, fade: 1.0, song: Some(gone) }
+    } else if hide_bar {
+        NpBarMotion { slide: travel * eff_np, fade: gone, song: None }
+    } else {
+        NpBarMotion { slide: 0.0, fade: 1.0, song: None }
+    }
+}
+
 /// The player bar's own layer, over now playing, takes the pointer over `rect` from the
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[cfg(test)]
+mod np_bar_tests {
+    use super::{NpBarMotion, bar_layer_state, layers, np_bar_motion};
+
+    #[test]
+    fn a_pinned_bar_stays_put_and_only_its_song_goes() {
+        for step in 1..=100 {
+            let m = np_bar_motion(step as f32 / 100.0, true, true, 104.0);
+            assert_eq!((m.slide, m.fade), (0.0, 1.0));
+            assert!(m.song.is_some());
+        }
+        assert!(np_bar_motion(0.01, true, true, 104.0).song.unwrap() > 0.9);
+        assert_eq!(np_bar_motion(1.0, true, true, 104.0).song, Some(0.0));
+        // Closed, it's the page's own bar again, pinned or not.
+        let page = NpBarMotion { slide: 0.0, fade: 1.0, song: None };
+        assert_eq!(np_bar_motion(0.0, true, true, 104.0), page);
+        assert_eq!(np_bar_motion(0.0, true, false, 104.0), page);
+    }
+
+    #[test]
+    fn an_unpinned_bar_tucks_away_as_before() {
+        assert_eq!(np_bar_motion(1.0, true, false, 104.0), NpBarMotion { slide: 104.0, fade: 0.0, song: None });
+        let half = np_bar_motion(0.5, true, false, 104.0);
+        assert_eq!(half.slide, 52.0);
+        assert!((half.fade - 0.1).abs() < 1e-5);
+        assert_eq!(np_bar_motion(0.5, false, false, 104.0), NpBarMotion { slide: 0.0, fade: 1.0, song: None });
+    }
+
+    #[test]
+    fn the_pinned_bars_layer_gives_the_pointer_back() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let bar = egui::Rect::from_min_max(egui::pos2(20.0, 516.0), egui::pos2(780.0, 586.0));
+        let mut frame = |up: bool| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                layers::apply(ui.ctx());
+                if up {
+                    bar_layer_state(ui.ctx(), layers::player_bar(), bar);
+                } else {
+                    layers::retire_closed_overlay(ui.ctx(), layers::player_bar());
+                }
+            });
+            out.textures_delta.clear();
+            ctx.layer_id_at(bar.center())
+        };
+        frame(true);
+        assert_eq!(frame(true), Some(layers::player_bar()));
+        frame(false);
+        assert_ne!(frame(false), Some(layers::player_bar()));
+    }
 }
 
 #[cfg(test)]
