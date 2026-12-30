@@ -21,8 +21,10 @@ class _Upstream implements HttpClientAdapter {
     this.isLive = false,
     this.producerStatus = 'OK',
     this.producerGate,
+    this.manifestGate,
     this.failingManifests = const {},
     this.onCheck,
+    this.onProducer,
   });
 
   final String visionOsUrl;
@@ -33,8 +35,10 @@ class _Upstream implements HttpClientAdapter {
   final bool isLive;
   final String producerStatus;
   final Future<void>? producerGate;
+  final Future<void>? manifestGate;
   final Set<String> failingManifests;
   final void Function()? onCheck;
+  final void Function()? onProducer;
 
   final clients = <String>[];
   final checks = <RequestOptions>[];
@@ -64,6 +68,7 @@ class _Upstream implements HttpClientAdapter {
     if (url.contains('.m3u8')) {
       final name = url.contains('VISIONOS') ? 'VISIONOS' : 'IOS_PRODUCER';
       manifests.add(name);
+      await manifestGate;
       if (failingManifests.contains(name)) {
         return ResponseBody.fromString('', 500);
       }
@@ -93,6 +98,7 @@ class _Upstream implements HttpClientAdapter {
     final name = client['clientName'] as String;
     clients.add(name);
     if (name != 'VISIONOS') {
+      onProducer?.call();
       await producerGate;
       if (producerStatus != 'OK') {
         return _json({
@@ -198,6 +204,7 @@ void main() {
         anonymousTimeout: const Duration(milliseconds: 300),
       ).resolveAudioStream('vid');
       expect(stream?.url, upstream.visionOsUrl);
+      expect(upstream.clients, ['VISIONOS', 'IOS_PRODUCER']);
     });
   });
 
@@ -264,6 +271,8 @@ void main() {
         anonymousTimeout: const Duration(milliseconds: 300),
       ).resolveAudioStream('vid');
       expect(stream?.url, upstream.visionOsUrl);
+      expect(upstream.checks, hasLength(1));
+      expect(upstream.clients, ['VISIONOS']);
     });
   });
 
@@ -299,13 +308,13 @@ void main() {
       final token = CancelToken();
       final upstream = _Upstream(
         producerGate: Completer<void>().future,
-        onCheck: () =>
-            Timer(const Duration(milliseconds: 50), () => token.cancel()),
+        onProducer: () => scheduleMicrotask(token.cancel),
       );
       await expectLater(
         _client(upstream).resolveAudioStream('vid', cancelToken: token),
         isCancel,
       );
+      expect(upstream.clients, ['VISIONOS', 'IOS_PRODUCER']);
     });
   });
 
@@ -356,6 +365,7 @@ void main() {
         hls: true,
         checkStatus: 206,
         checkGate: gate.future,
+        manifestGate: gate.future,
       );
       final result = _client(upstream, ios: true).resolveAudioStream('vid');
       await Future<void>.delayed(const Duration(milliseconds: 200));
