@@ -62,6 +62,7 @@ pub struct Ctx {
     pub album: bool,
     pub artist: bool,
     pub remove_playlist: bool,
+    pub remove_history: bool,
     pub queued: bool,
     /// In the library, when that is known; `None` leaves the entry out.
     pub saved: Option<bool>,
@@ -91,6 +92,7 @@ pub enum Id {
     Hide,
     AddPlaylist,
     RemovePlaylist,
+    RemoveHistory,
     SaveLibrary,
     Pin,
     Share,
@@ -137,6 +139,7 @@ impl Id {
             Id::Hide => "hide",
             Id::AddPlaylist => "add-playlist",
             Id::RemovePlaylist => "remove-playlist",
+            Id::RemoveHistory => "remove-history",
             Id::SaveLibrary => "save-library",
             Id::Pin => "pin",
             Id::Share => "share",
@@ -245,6 +248,7 @@ impl Entry {
             "ui-play" => crate::tr!("ui-play"),
             "ui-play-mix" => crate::tr!("ui-play-mix"),
             "ui-radio" => crate::tr!("ui-radio"),
+            "ui-remove-history" => crate::tr!("ui-remove-history"),
             "ui-remove-library" => crate::tr!("ui-remove-library"),
             "ui-remove-playlist" => crate::tr!("ui-remove-playlist"),
             "ui-remove-queue" => crate::tr!("ui-remove-queue"),
@@ -305,6 +309,9 @@ pub fn build(kind: Kind, surface: Surface, ctx: &Ctx) -> Vec<Entry> {
             if ctx.remove_playlist {
                 out.push(Entry::new(Id::RemovePlaylist, "ui-remove-playlist", Some(icon::LIST_MINUS)));
             }
+            if ctx.remove_history {
+                out.push(Entry::new(Id::RemoveHistory, "ui-remove-history", Some(icon::TRASH_2)));
+            }
             if let Some(saved) = ctx.saved {
                 out.push(Entry::new(Id::SaveLibrary, if saved { "ui-remove-library" } else { "ui-save-library" }, Some(icon::LIBRARY)));
             }
@@ -351,6 +358,9 @@ pub fn build(kind: Kind, surface: Surface, ctx: &Ctx) -> Vec<Entry> {
             out.push(pin_entry(ctx));
             if ctx.remove_playlist {
                 out.push(Entry::new(Id::RemovePlaylist, "ui-remove-playlist", Some(icon::LIST_MINUS)));
+            }
+            if ctx.remove_history {
+                out.push(Entry::new(Id::RemoveHistory, "ui-remove-history", Some(icon::TRASH_2)));
             }
             if ctx.queued {
                 out.push(Entry::new(Id::RemoveQueue, "ui-remove-queue", Some(icon::TRASH_2)));
@@ -486,6 +496,7 @@ mod tests {
             album: true,
             artist: true,
             remove_playlist: true,
+            remove_history: false,
             queued: true,
             saved: Some(true),
             logged_in: true,
@@ -655,6 +666,21 @@ mod branch_tests {
             for surface in [Surface::Desktop, Surface::Sheet] {
                 assert!(!has(kind, surface, &ctx, "delete-downloads"), "{kind:?} {surface:?}");
             }
+        }
+    }
+
+    #[test]
+    fn remove_history_shown_only_when_allowed_on_both_surfaces() {
+        let mut ctx = Ctx::default();
+        for surface in [Surface::Desktop, Surface::Sheet] {
+            assert!(!has(Kind::Song, surface, &ctx, "remove-history"), "{surface:?}");
+        }
+        ctx.remove_history = true;
+        for surface in [Surface::Desktop, Surface::Sheet] {
+            let entries = build(Kind::Song, surface, &ctx);
+            let entry = entries.iter().find(|e| e.id == Id::RemoveHistory).expect("remove-history present");
+            assert_eq!(entry.label_key, "ui-remove-history");
+            assert!(entry.enabled);
         }
     }
 }

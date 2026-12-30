@@ -1372,7 +1372,7 @@ pub(super) fn menu_entry(ui: &mut Ui, e: &super::menu_model::Entry) -> bool {
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     use super::menu_model::{Ctx, Id, Kind, Surface, build};
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, false, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             let state = super::pins::PinMenuState::get(ui.ctx());
@@ -1706,26 +1706,29 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
 }
 
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
-/// where it is in the queue, for a row of the queue's own.
-pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+/// where it is in the queue, for a row of the queue's own. `remove_history`: whether the
+/// song can be removed from watch history (only on Library › History when allowed).
+#[allow(clippy::too_many_arguments)]
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, remove_history: bool, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, album, liked, remove, queued, acts);
+    song_actions(ui, t, album, liked, remove, queued, remove_history, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's
 /// options), from the shared menu model.
-pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    song_entries(ui, t, album, liked, remove, queued, acts, false);
+#[allow(clippy::too_many_arguments)]
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, remove_history: bool, acts: &mut Vec<Action>) {
+    song_entries(ui, t, album, liked, remove, queued, remove_history, acts, false);
 }
 
 /// [`song_actions`]' rest past its first part: play next, queue, radio, and
 /// to the album and artist, for now playing's options.
 pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
-    song_entries(ui, t, album, false, None, queued, acts, true);
+    song_entries(ui, t, album, false, None, queued, false, acts, true);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>, rest_only: bool) {
+fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, remove_history: bool, acts: &mut Vec<Action>, rest_only: bool) {
     use super::menu_model::{Ctx, Id, Kind, Surface, build};
     let ctx = Ctx {
         liked,
@@ -1733,6 +1736,7 @@ fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove
         album: go_to_album(t, album).is_some(),
         artist: t.first_artist_id().is_some(),
         remove_playlist: remove.is_some(),
+        remove_history,
         queued: queued.is_some(),
         saved: super::saved::song(&t.id),
         pin: pin_state_of(ui.ctx(), &format!("v:{}", t.id)),
@@ -1774,6 +1778,7 @@ fn song_entries(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove
                     });
                 }
             }
+            Id::RemoveHistory => acts.push(Action::RemoveFromHistory(t.id.clone())),
             Id::SaveLibrary => acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !ctx.saved.unwrap_or(false))),
             Id::Pin => acts.push(Action::TogglePin(super::pins::pin_item_of_track(t), Target::Song(t.clone()))),
             Id::CopyLink => acts.push(Action::Share(Target::Song(t.clone()))),
@@ -2060,6 +2065,8 @@ pub struct RowOpts {
     pub selected: Option<bool>,
     /// The row in your own playlist, so its menu can take it out.
     pub remove: Option<PlaylistRemove>,
+    /// On Library › History, when YouTube Music allows removing this entry from watch history.
+    pub remove_history: bool,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,
     /// On an album page, the song is by the album's own artists: its artist line would
@@ -2512,6 +2519,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
                     album: None,
                     liked: o.liked,
                     remove: o.remove.clone(),
+                    remove_history: o.remove_history,
                     queued: o.queue_remove,
                 },
             );
@@ -2519,14 +2527,14 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     } else {
         if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-            menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+            menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, o.remove_history, acts));
             if rl.hover_menu {
                 let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
                 ui.data_mut(|d| d.insert_temp(open_id, open));
             }
         }
         // Right-click anywhere on the row opens the same menu.
-        context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+        context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, o.remove_history, acts));
     }
     resp
 }
@@ -4335,6 +4343,7 @@ mod double_click_tests {
             pick: false,
             selected,
             remove: None,
+            remove_history: false,
             queue_remove: None,
             album_artists: false,
             replays: false,

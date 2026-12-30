@@ -29,6 +29,7 @@ backend-rating = Titelbewertung
 backend-channel-switch = Kanalwechsel
 backend-move-playlist = In Playlist verschieben
 backend-remove-failed = Entfernen aus der Playlist nicht möglich: { $error }
+backend-remove-history-failed = Entfernen aus dem Verlauf nicht möglich: { $error }
 backend-delete-playlist-failed = Playlist konnte nicht gelöscht werden: { $error }
 backend-delete-upload-failed = „{ $title }“ konnte nicht gelöscht werden: { $error }
 backend-channel-wait-likes = Warte, bis die laufenden Likes fertig sind

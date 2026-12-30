@@ -9,6 +9,7 @@ status-keeping-awake = संगीत चल रहा है
 status-removed-queue = कतार से हटाया गया
 status-cleared-queue = कतार साफ़ हो गई
 status-removed-playlist = प्लेलिस्ट से हटा दिया गया
+status-removed-history = इतिहास से हटा दिया गया
 status-not-added-duplicates =
     { $count ->
         [one] नहीं जोड़ा गया: यह पहले से “{ $title }” में है

@@ -5548,9 +5548,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }) async {
     _lyricsTargetVideoId = track.videoId;
     try {
+      final offsetKey = (state.canonicalCurrentTrack ?? track).videoId;
       await ref
           .read(lyricsSettingsProvider.notifier)
-          .loadOffsetForTrack(track.videoId);
+          .loadOffsetForTrack(offsetKey);
       final outcome = await _fetchLyrics(
         track,
         forceRefresh: forceRefresh,
