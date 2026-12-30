@@ -30,6 +30,7 @@ backend-rating = Evaluarea piesei
 backend-channel-switch = Se schimbă canalul
 backend-move-playlist = Mută în playlist
 backend-remove-failed = Nu s-a putut elimina din playlist: { $error }
+backend-remove-history-failed = Nu s-a putut elimina din istoric: { $error }
 backend-delete-playlist-failed = Nu s-a putut șterge playlistul: { $error }
 backend-delete-upload-failed = Nu s-a putut șterge „{ $title }”: { $error }
 backend-channel-wait-likes = Așteaptă să se salveze aprecierile în curs

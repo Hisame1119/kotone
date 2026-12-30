@@ -30,12 +30,17 @@ Slider _slider(WidgetTester tester, String prefix) =>
 /// control. The wiring inside the player sheet itself is covered by
 /// `ytm_app_shell_widget_test.dart`.
 class _Host extends ConsumerWidget {
-  const _Host();
+  const _Host({this.showMode = false, this.videoMode = false});
+
+  final bool showMode;
+  final bool videoMode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(lyricsSettingsProvider);
     final notifier = ref.read(lyricsSettingsProvider.notifier);
+    final trackOffsetMs = settings.trackOffsetMsFor(video: videoMode);
+    final effectiveOffsetMs = settings.effectiveOffsetMsFor(video: videoMode);
     String signed(int ms) => isolateOffsetText(context, formatSignedOffset(ms));
     return LyricsSettingsPage(
       leadingChildren: [
@@ -44,21 +49,49 @@ class _Host extends ConsumerWidget {
             LyricsOffsetControl(
               keyPrefix: _track,
               title: context.l10n.playerLyricsTrackOffsetTitle,
-              valueMs: settings.offsetMs,
+              modeLabel: showMode
+                  ? (videoMode
+                        ? context.l10n.playerLyricsOffsetModeVideo
+                        : context.l10n.playerLyricsOffsetModeSong)
+                  : null,
+              modeIcon: showMode
+                  ? (videoMode
+                        ? Icons.smart_display_rounded
+                        : Icons.headphones_rounded)
+                  : null,
+              valueMs: trackOffsetMs,
               sliderMinMs: LyricsSettingsState.minTrackOffsetSliderMs,
               sliderMaxMs: LyricsSettingsState.maxTrackOffsetSliderMs,
               minMs: LyricsSettingsState.minTrackOffsetMs,
               maxMs: LyricsSettingsState.maxTrackOffsetMs,
-              onChanged: (ms) => unawaited(notifier.setOffsetMs(ms)),
-              onAdjust: (delta) => unawaited(notifier.adjustOffsetMs(delta)),
-              onReset: () => unawaited(notifier.resetOffsetMs()),
+              onChanged: (ms) => unawaited(
+                videoMode
+                    ? notifier.setVideoOffsetMs(ms)
+                    : notifier.setOffsetMs(ms),
+              ),
+              onAdjust: (delta) => unawaited(
+                videoMode
+                    ? notifier.adjustVideoOffsetMs(delta)
+                    : notifier.adjustOffsetMs(delta),
+              ),
+              onReset: () => unawaited(
+                videoMode
+                    ? notifier.resetVideoOffsetMs()
+                    : notifier.resetOffsetMs(),
+              ),
               summary: settings.globalOffsetMs == 0
                   ? null
-                  : context.l10n.playerLyricsOffsetSummary(
-                      signed(settings.globalOffsetMs),
-                      signed(settings.offsetMs),
-                      signed(settings.effectiveOffsetMs),
-                    ),
+                  : (videoMode
+                        ? context.l10n.playerLyricsVideoOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )
+                        : context.l10n.playerLyricsOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )),
             ),
           ],
         ),
@@ -71,7 +104,10 @@ class _Host extends ConsumerWidget {
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
   int trackMs = 0,
+  int? videoMs,
   int globalMs = 0,
+  bool showMode = false,
+  bool videoMode = false,
   Size size = const Size(390, 844),
   String locale = 'en',
   double textScale = 1.0,
@@ -81,6 +117,7 @@ Future<ProviderContainer> _pump(
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({
     if (trackMs != 0) _trackStorageKey: trackMs,
+    'lyrics_video_offset_ms::v1': ?videoMs,
     if (globalMs != 0) LyricsSettingsNotifier.globalOffsetMsKey: globalMs,
   });
   await tester.pumpWidget(
@@ -95,7 +132,9 @@ Future<ProviderContainer> _pump(
               .copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: const Scaffold(body: _Host()),
+        home: Scaffold(
+          body: _Host(showMode: showMode, videoMode: videoMode),
+        ),
       ),
     ),
   );
@@ -355,6 +394,103 @@ void main() {
           expect(tester.getSize(_part(prefix, 'title')).width, greaterThan(60));
         }
       });
+    }
+  }
+
+  testWidgets(
+    'shows mode indicator for paired tracks, hides when unset, and edits video independently',
+    (tester) async {
+      // Single-stream (showMode: false): no mode label rendered.
+      await _pump(tester, trackMs: 300, globalMs: 100);
+      expect(_part(_track, 'mode'), findsNothing);
+
+      // Paired song mode: shows song label and song summary.
+      await _pump(
+        tester,
+        trackMs: 300,
+        videoMs: -200,
+        globalMs: 100,
+        showMode: true,
+        videoMode: false,
+      );
+      expect(_text(tester, _track, 'mode'), 'Adjusting: Song');
+      expect(_text(tester, _track, 'value'), '+300 ms');
+      expect(
+        _text(tester, _track, 'total_summary'),
+        'Global +100 ms + this track +300 ms = total +400 ms',
+      );
+
+      // Paired video mode: shows video label, video value, video summary, and
+      // resetting to 0 leaves song offset intact.
+      final handle = tester.ensureSemantics();
+      final container = await _pump(
+        tester,
+        trackMs: 300,
+        globalMs: 100,
+        showMode: true,
+        videoMode: true,
+      );
+      expect(_text(tester, _track, 'mode'), 'Adjusting: Video');
+      // Unset video offset inherits song offset (+300 ms).
+      expect(_text(tester, _track, 'value'), '+300 ms');
+      expect(
+        _text(tester, _track, 'total_summary'),
+        'Global +100 ms + this video +300 ms = total +400 ms',
+      );
+
+      final l10n = tester.element(_part(_track, 'reset')).l10n;
+      expect(
+        tester.getSemantics(_part(_track, 'reset')),
+        isSemantics(
+          label:
+              '${l10n.playerLyricsTrackOffsetTitle}\n'
+              '${l10n.playerLyricsOffsetModeVideo}\n'
+              '${l10n.settingsLyricsOffsetReset}',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+        ),
+      );
+      handle.dispose();
+
+      await tester.tap(_part(_track, 'plus10'));
+      await tester.pumpAndSettle();
+      expect(_text(tester, _track, 'value'), '+310 ms');
+      expect(container.read(lyricsSettingsProvider).offsetMs, 300);
+      expect(container.read(lyricsSettingsProvider).videoOffsetMs, 310);
+
+      await tester.tap(_part(_track, 'reset'));
+      await tester.pumpAndSettle();
+      expect(_text(tester, _track, 'value'), '0 ms');
+      expect(container.read(lyricsSettingsProvider).offsetMs, 300);
+      expect(container.read(lyricsSettingsProvider).videoOffsetMs, 0);
+    },
+  );
+
+  for (final size in const [Size(360, 800), Size(915, 412)]) {
+    for (final locale in const ['ja', 'en', 'de', 'fr', 'it', 'ar']) {
+      testWidgets(
+        '$locale video mode label fits at ${size.width}x${size.height}, text 1.3',
+        (tester) async {
+          await _pump(
+            tester,
+            trackMs: 300,
+            videoMs: -9990,
+            globalMs: -4990,
+            showMode: true,
+            videoMode: true,
+            size: size,
+            locale: locale,
+            textScale: 1.3,
+          );
+          expect(_part(_track, 'mode'), findsOneWidget);
+          expect(_part(_track, 'range_note'), findsOneWidget);
+          expect(_part(_track, 'total_summary'), findsOneWidget);
+          await _show(tester, _track, 'plus10');
+          expect(tester.takeException(), isNull);
+        },
+      );
     }
   }
 }

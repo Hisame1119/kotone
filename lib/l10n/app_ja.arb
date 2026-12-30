@@ -618,6 +618,14 @@
   "playerLyricsReported": "報告済み",
   "playerLyricsTrackSection": "この曲",
   "playerLyricsTrackOffsetTitle": "この曲のタイミング調整",
+  "playerLyricsOffsetModeSong": "調整対象: 曲",
+  "@playerLyricsOffsetModeSong": {
+    "description": "歌詞タイミング調整画面で曲モードを調整中であることを示すラベル（名詞句）。ペア曲の曲再生時に表示"
+  },
+  "playerLyricsOffsetModeVideo": "調整対象: 動画",
+  "@playerLyricsOffsetModeVideo": {
+    "description": "歌詞タイミング調整画面で動画モードを調整中であることを示すラベル（名詞句）。ペア曲の動画再生時に表示"
+  },
   "playerLyricsOffsetSummary": "全体 {global} ms ＋ この曲 {track} ms ＝ 合計 {total} ms",
   "@playerLyricsOffsetSummary": {
     "placeholders": {
@@ -632,6 +640,21 @@
       }
     },
     "description": "歌詞タイミング調整の要約。{global}・{track}・{total}はms値"
+  },
+  "playerLyricsVideoOffsetSummary": "全体 {global} ms ＋ この動画 {track} ms ＝ 合計 {total} ms",
+  "@playerLyricsVideoOffsetSummary": {
+    "placeholders": {
+      "global": {
+        "type": "String"
+      },
+      "track": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    },
+    "description": "動画モード時の歌詞タイミング調整の要約。{global}・{track}・{total}はms値"
   },
   "playerLyricsSourceDetail": "取得元: {source} ({sync})",
   "@playerLyricsSourceDetail": {

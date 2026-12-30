@@ -37,6 +37,7 @@ ui-add-queue = Ajouter à la file d’attente
 ui-remove-queue = Retirer de la file d’attente
 ui-add-playlist = Ajouter à une playlist
 ui-remove-playlist = Retirer de la playlist
+ui-remove-history = Retirer de l'historique
 ui-save-library = Enregistrer dans la bibliothèque
 ui-remove-library = Retirer de la bibliothèque
 ui-like = J’aime

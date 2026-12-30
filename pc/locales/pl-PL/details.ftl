@@ -29,6 +29,7 @@ backend-rating = Ocena utworu
 backend-channel-switch = Zmiana kanału
 backend-move-playlist = Przenieś na playliście
 backend-remove-failed = Nie udało się usunąć z playlisty: { $error }
+backend-remove-history-failed = Nie udało się usunąć z historii: { $error }
 backend-delete-playlist-failed = Nie udało się usunąć playlisty: { $error }
 backend-delete-upload-failed = Nie udało się usunąć „{ $title }”: { $error }
 backend-channel-wait-likes = Poczekaj, aż skończą się polubienia, które właśnie idą
