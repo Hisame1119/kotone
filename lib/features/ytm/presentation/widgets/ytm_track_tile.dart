@@ -130,10 +130,8 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     final downloadTask = ref.watch(
       downloadControllerProvider.select((s) => s.taskFor(track.videoId)),
     );
-    final isDownloading =
-        downloadTask != null &&
-        (downloadTask.status == DownloadTaskStatus.queued ||
-            downloadTask.status == DownloadTaskStatus.downloading);
+    final isRunning = downloadTask?.status == DownloadTaskStatus.downloading;
+    final isWaiting = downloadTask?.status == DownloadTaskStatus.queued;
     final offlineArtUrl = ref.watch(
       downloadControllerProvider.select(
         (s) => s.offlineTrackImageUrlFor(track.videoId),
@@ -255,7 +253,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (subtitleText.isNotEmpty || isDownloaded || isDownloading) ...[
+              if (subtitleText.isNotEmpty ||
+                  isDownloaded ||
+                  isRunning ||
+                  isWaiting) ...[
                 const SizedBox(height: 2),
                 Row(
                   children: [
@@ -268,18 +269,25 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
                             : const Color(0xFF15803D),
                       ),
                       const SizedBox(width: 4),
-                    ] else if (isDownloading) ...[
+                    ] else if (isRunning) ...[
                       SizedBox(
                         width: 12,
                         height: 12,
                         child: CircularProgressIndicator(
                           strokeWidth: 1.8,
-                          value: downloadTask.progress > 0.02
+                          value: downloadTask!.progress > 0.02
                               ? downloadTask.progress
                               : null,
                         ),
                       ),
                       const SizedBox(width: 5),
+                    ] else if (isWaiting) ...[
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 13,
+                        color: surface.fg(0.65),
+                      ),
+                      const SizedBox(width: 4),
                     ],
                     if (subtitleText.isNotEmpty)
                       Expanded(

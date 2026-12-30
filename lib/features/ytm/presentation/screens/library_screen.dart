@@ -1164,12 +1164,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     for (final col in savedCollections) {
       final members = <YtmTrack>[];
       var downloadingCount = 0;
+      var hasRunningTask = false;
       for (final id in col.trackIds) {
         final track = trackById[id];
         if (track != null) {
           members.add(track);
         } else if (downloadsState.isDownloading(id)) {
           downloadingCount++;
+          if (downloadsState.isRunning(id)) {
+            hasRunningTask = true;
+          }
         }
       }
       // 曲の情報を持つ手動のまとまりは、保存済みの曲が無くても出す（開ける）
@@ -1201,7 +1205,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         artist: col.subtitle ?? '',
         isPlaylist: col.isPlaylist,
         isSmart: col.isSmart,
-        isDownloading: downloadingCount > 0,
+        isDownloading: hasRunningTask,
+        isWaiting: downloadingCount > 0 && !hasRunningTask,
         totalExpectedCount: members.length + downloadingCount,
         browseId: col.browseId.isEmpty ? null : col.browseId,
         recordId: col.id,
@@ -1282,19 +1287,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     // 3. 単体でダウンロードした曲は「ダウンロードした曲」プレイリストに自動集約。
     //    単体曲が無く待機中単曲だけの場合はグループを出さず、キュー要約で見せる。
     if (singleTracks.isNotEmpty) {
-      final hasSingleManualTask = downloadsState.activeTasks.values.any(
-        (task) =>
-            task.priority == DownloadPriority.singleManual &&
-            (task.status == DownloadTaskStatus.queued ||
-                task.status == DownloadTaskStatus.downloading),
-      );
+      var hasRunningSingle = false;
+      var hasWaitingSingle = false;
+      for (final task in downloadsState.activeTasks.values) {
+        if (task.priority != DownloadPriority.singleManual) continue;
+        if (task.status == DownloadTaskStatus.downloading) {
+          hasRunningSingle = true;
+        } else if (task.status == DownloadTaskStatus.queued) {
+          hasWaitingSingle = true;
+        }
+      }
       downloadedSongsGroup = _DownloadedCollectionGroup(
         key: 'downloaded_singles',
         kind: DownloadedCollectionGroupKind.downloadedSongs,
         title: context.l10n.libraryDownloadedSongs,
         artist: '',
         isPlaylist: true,
-        isDownloading: hasSingleManualTask,
+        isDownloading: hasRunningSingle,
+        isWaiting: !hasRunningSingle && hasWaitingSingle,
         artworkUrl: downloadedSongsArtworkAsset,
         tracks: List.unmodifiable(singleTracks),
       );
@@ -1720,6 +1730,7 @@ class _DownloadedCollectionGroup {
     required this.tracks,
     this.isSmart = false,
     this.isDownloading = false,
+    this.isWaiting = false,
     this.totalExpectedCount,
     this.browseId,
     this.artworkUrl,
@@ -1734,6 +1745,7 @@ class _DownloadedCollectionGroup {
   final bool isPlaylist;
   final bool isSmart;
   final bool isDownloading;
+  final bool isWaiting;
   final int? totalExpectedCount;
   final String? browseId;
   final String? artworkUrl;
@@ -1781,7 +1793,7 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
           : Icons.album_rounded,
     );
 
-    if (!group.isDownloading) return base;
+    if (!group.isDownloading && !group.isWaiting) return base;
     final badgeSize = math.max(24.0, math.min(36.0, size * 0.28));
     return SizedBox(
       width: size,
@@ -1798,24 +1810,31 @@ class _DownloadedCollectionArtwork extends StatelessWidget {
               color: Colors.black.withValues(alpha: 0.36),
             ),
           ),
-          SizedBox(
-            width: badgeSize,
-            height: badgeSize,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const CircularProgressIndicator(
-                  strokeWidth: 2.2,
-                  color: Colors.white,
-                ),
-                Icon(
-                  Icons.arrow_downward_rounded,
-                  size: badgeSize * 0.55,
-                  color: Colors.white,
-                ),
-              ],
+          if (group.isDownloading)
+            SizedBox(
+              width: badgeSize,
+              height: badgeSize,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                  Icon(
+                    Icons.arrow_downward_rounded,
+                    size: badgeSize * 0.55,
+                    color: Colors.white,
+                  ),
+                ],
+              ),
+            )
+          else
+            Icon(
+              Icons.schedule_rounded,
+              size: badgeSize * 0.85,
+              color: Colors.white,
             ),
-          ),
         ],
       ),
     );
