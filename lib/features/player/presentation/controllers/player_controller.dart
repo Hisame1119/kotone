@@ -914,6 +914,12 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// TV で再生が始まるのを待つ時間。
   static const Duration castStartTimeout = Duration(seconds: 20);
   List<YtmTrack>? _unshuffledQueue;
+
+  /// Position in [_unshuffledQueue] of each item of the shuffled queue, or null
+  /// for a song added while shuffled. It tells the copies of one song apart
+  /// when shuffle is turned off. Every edit of the queue has to be repeated
+  /// here ([_editShuffleOrigins]).
+  List<int?>? _shuffleOrigins;
   bool _hasMutatedLikes = false;
   bool _hasMutatedRecent = false;
   bool _hasMutatedSearchHistory = false;
@@ -2363,12 +2369,16 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// queue/index/autoplay updates happen atomically after the offline record
   /// lookup completes.
   ///
+  /// [queueIndex] is the position of [track] in [queue]. Moves within the queue
+  /// must pass it: the queue may hold the same song more than once.
+  ///
   /// [automatic] marks a change the user did not ask for, such as the end of
   /// the previous song.
   Future<void> _playTrack(
     YtmTrack track, {
     int startPositionMs = 0,
     List<YtmTrack>? queue,
+    int? queueIndex,
     String? overrideStreamUrl,
     String? fallbackStreamUrl,
     bool fetchWatchNextContext = true,
@@ -2380,6 +2390,14 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
     final sleepSerial = _sleepExpirySerial;
+    // Taken together with [queue], before any wait. A new queue has none.
+    final origins = _shuffleOrigins;
+    final queueOrigins =
+        queueIndex != null &&
+            identical(queue, state.queue) &&
+            origins?.length == queue?.length
+        ? origins
+        : null;
     // 画面から選ばれたライブ配信（ステーション・配信中ライブ）は、曲の
     // 状態・キューに触れずにステーション専用プレイヤーへ渡す。キュー内の
     // 遷移（次へ・前へ・自動再生）では渡さず、現行どおり扱う。
@@ -2515,26 +2533,37 @@ class PlayerController extends Notifier<PlayerQueueState> {
       resolvedQueue = queue;
     }
 
-    // 画面から渡された明示キューにはライブ配信を入れない（キュー内の遷移で
-    // 渡し直すキューは、そのまま保つ）。
-    final explicitQueue = resolvedQueue == null || !routeLiveToStation
-        ? resolvedQueue
-        : [
-            for (final item in resolvedQueue)
-              if (!item.isLiveStream || item.videoId == track.videoId) item,
-          ];
+    // 再生できない項目と、画面から渡された明示キューのライブ配信は入れない
+    // （キュー内の遷移で渡し直すキューのライブ配信は、そのまま保つ）。
+    bool keepsInQueue(YtmTrack item) =>
+        item.videoId == track.videoId ||
+        (item.isPlayable && (!routeLiveToStation || !item.isLiveStream));
     final nextQueue = _buildInitialQueue(
       startTrack,
-      explicitQueue: explicitQueue == null || startResolved == null
-          ? explicitQueue
+      explicitQueue: resolvedQueue == null
+          ? null
           : [
-              for (final item in explicitQueue)
-                item.videoId == track.videoId
-                    ? applyResolvedDuration(item, startResolved)
-                    : item,
+              for (final item in resolvedQueue)
+                if (keepsInQueue(item))
+                  startResolved != null && item.videoId == track.videoId
+                      ? applyResolvedDuration(item, startResolved)
+                      : item,
             ],
     );
-    final nextIndex = nextQueue.indexWhere((t) => t.videoId == track.videoId);
+    // The same song may be in the queue more than once: use the given position,
+    // then the very item that was picked, and the first copy only as a last
+    // resort.
+    final sourceIndex = resolvedQueue == null
+        ? -1
+        : queueIndex != null &&
+              queueIndex >= 0 &&
+              queueIndex < resolvedQueue.length &&
+              resolvedQueue[queueIndex].videoId == track.videoId
+        ? queueIndex
+        : resolvedQueue.indexWhere((t) => identical(t, track));
+    final nextIndex = resolvedQueue == null || sourceIndex < 0
+        ? nextQueue.indexWhere((t) => t.videoId == track.videoId)
+        : resolvedQueue.take(sourceIndex).where(keepsInQueue).length;
 
     // Derive remaining autoplay tracks from the latest state so candidates
     // fetched while awaiting getRecord are preserved, and cancel any stale
@@ -2607,6 +2636,13 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     _resetLikeCountState();
+    _shuffleOrigins =
+        queueOrigins == null || resolvedQueue == null || !state.shuffle
+        ? null
+        : [
+            for (var i = 0; i < resolvedQueue.length; i++)
+              if (keepsInQueue(resolvedQueue[i])) queueOrigins[i],
+          ];
     state = state.copyWith(
       queue: nextQueue,
       currentIndex: nextIndex >= 0 ? nextIndex : 0,
@@ -2764,6 +2800,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     }
 
     _resetLikeCountState();
+    _shuffleOrigins = null;
     state = state.copyWith(
       queue: [track],
       currentIndex: 0,
@@ -2814,7 +2851,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> playQueue(List<YtmTrack> tracks, {int initialIndex = 0}) async {
     if (tracks.isEmpty) return;
     // 選んだ項目がライブ配信なら、曲のキューに触れずステーションへ渡す。
-    final selected = tracks[initialIndex.clamp(0, tracks.length - 1)];
+    final selectedIndex = initialIndex.clamp(0, tracks.length - 1);
+    final selected = tracks[selectedIndex];
     if (selected.isPlayable && selected.isLiveStream) {
       await playTrack(selected);
       return;
@@ -2826,11 +2864,18 @@ class PlayerController extends Notifier<PlayerQueueState> {
     ];
     if (playable.isEmpty) return;
     _unshuffledQueue = null;
-    var safeIndex = playable.indexWhere(
-      (t) => identical(t, selected) || t.videoId == selected.videoId,
+    _shuffleOrigins = null;
+    final safeIndex = selected.isPlayable
+        ? tracks
+              .take(selectedIndex)
+              .where((t) => t.isPlayable && !t.isLiveStream)
+              .length
+        : 0;
+    await _playTrack(
+      playable[safeIndex],
+      queue: playable,
+      queueIndex: safeIndex,
     );
-    if (safeIndex < 0) safeIndex = 0;
-    await playTrack(playable[safeIndex], queue: playable);
   }
 
   /// 「次に再生」として現在位置の直後に楽曲を挿入する。
@@ -2848,6 +2893,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextQueue = [...state.queue];
     final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
     nextQueue.insert(insertAt, track);
+    _editShuffleOrigins((origins) => origins.insert(insertAt, null));
     state = state.copyWith(queue: nextQueue);
     return const QueueAddResult(addedCount: 1);
   }
@@ -2864,6 +2910,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
       unawaited(playTrack(track));
       return const QueueAddResult(addedCount: 1, startedPlayback: true);
     }
+    _editShuffleOrigins((origins) => origins.add(null));
     state = state.copyWith(queue: [...state.queue, track]);
     return const QueueAddResult(addedCount: 1);
   }
@@ -2893,6 +2940,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextQueue = [...state.queue];
     final insertAt = (state.currentIndex + 1).clamp(0, nextQueue.length);
     nextQueue.insertAll(insertAt, playable);
+    _editShuffleOrigins(
+      (origins) =>
+          origins.insertAll(insertAt, List.filled(playable.length, null)),
+    );
     state = state.copyWith(queue: nextQueue);
     return QueueAddResult(addedCount: playable.length);
   }
@@ -2918,6 +2969,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
       unawaited(playQueue(playable));
       return QueueAddResult(addedCount: playable.length, startedPlayback: true);
     }
+    _editShuffleOrigins(
+      (origins) => origins.addAll(List.filled(playable.length, null)),
+    );
     state = state.copyWith(queue: [...state.queue, ...playable]);
     return QueueAddResult(addedCount: playable.length);
   }
@@ -2928,9 +2982,25 @@ class PlayerController extends Notifier<PlayerQueueState> {
         state.currentIndex >= state.queue.length - 1) {
       return;
     }
+    _editShuffleOrigins((origins) => origins.length = state.currentIndex + 1);
     state = state.copyWith(
       queue: state.queue.sublist(0, state.currentIndex + 1),
     );
+  }
+
+  /// Repeats an edit of the queue on [_shuffleOrigins]. Call it before the queue
+  /// in [state] changes.
+  void _editShuffleOrigins(void Function(List<int?> origins) edit) {
+    final origins = _shuffleOrigins;
+    if (origins == null) return;
+    if (origins.length != state.queue.length) {
+      _shuffleOrigins = null;
+      return;
+    }
+    // A copy, because a song that is starting may hold the old list.
+    final edited = [...origins];
+    edit(edited);
+    _shuffleOrigins = edited;
   }
 
   /// Moves a queue item from [from] to [to] (post-removal index) without
@@ -2947,6 +3017,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final nextQueue = [...queue];
     final moved = nextQueue.removeAt(from);
     nextQueue.insert(to, moved);
+    _editShuffleOrigins(
+      (origins) => origins.insert(to, origins.removeAt(from)),
+    );
 
     var nextCurrentIndex = state.currentIndex;
     if (nextCurrentIndex == from) {
@@ -2969,6 +3042,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (queue[index].videoId != videoId) return;
 
     final nextQueue = [...queue]..removeAt(index);
+    _editShuffleOrigins((origins) => origins.removeAt(index));
     final nextCurrentIndex = index < state.currentIndex
         ? state.currentIndex - 1
         : state.currentIndex;
@@ -2980,9 +3054,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (index < 0 || index >= state.queue.length) return;
     _lastPlayPressAt = monotonicNow();
     final target = state.queue[index];
-    await playTrack(
+    await _playTrack(
       target,
       queue: state.queue,
+      queueIndex: index,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
     );
@@ -3304,6 +3379,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     await _playTrack(
       state.queue[nextIndex],
       queue: state.queue,
+      queueIndex: nextIndex,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
       automatic: fromCompletion,
@@ -3481,9 +3557,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
       return;
     }
 
-    await playTrack(
+    await _playTrack(
       state.queue[prevIndex],
       queue: state.queue,
+      queueIndex: prevIndex,
       fetchWatchNextContext: true,
       routeLiveToStation: false,
     );
@@ -3494,54 +3571,85 @@ class PlayerController extends Notifier<PlayerQueueState> {
     final queue = state.queue;
     if (queue.length <= 1) {
       if (!nextShuffle) _unshuffledQueue = null;
+      _shuffleOrigins = null;
       state = state.copyWith(shuffle: nextShuffle);
       return;
     }
 
     final currentIdx = state.currentIndex.clamp(0, queue.length - 1);
-    final currentTrack = queue[currentIdx];
 
     if (nextShuffle) {
       _unshuffledQueue = List<YtmTrack>.from(queue);
-      final others = <YtmTrack>[
-        for (var i = 0; i < queue.length; i++)
-          if (i != currentIdx) queue[i],
-      ]..shuffle(_random);
+      final order = <int>[
+        currentIdx,
+        ...[
+          for (var i = 0; i < queue.length; i++)
+            if (i != currentIdx) i,
+        ]..shuffle(_random),
+      ];
+      _shuffleOrigins = [...order];
       state = state.copyWith(
-        queue: [currentTrack, ...others],
+        queue: [for (final i in order) queue[i]],
         currentIndex: 0,
         shuffle: true,
       );
     } else {
       final original = _unshuffledQueue;
+      final origins = _shuffleOrigins;
       _unshuffledQueue = null;
+      _shuffleOrigins = null;
       if (original != null && original.isNotEmpty) {
-        final remainingById = <String, List<YtmTrack>>{};
-        for (final t in queue) {
-          remainingById.putIfAbsent(t.videoId, () => []).add(t);
-        }
-        final restored = <YtmTrack>[];
-        for (final t in original) {
-          final bucket = remainingById[t.videoId];
-          if (bucket != null && bucket.isNotEmpty) {
-            restored.add(bucket.removeAt(0));
-          }
-        }
-        for (final bucket in remainingById.values) {
-          restored.addAll(bucket);
-        }
-        final restoredIdx = restored.indexWhere(
-          (t) => t.videoId == currentTrack.videoId,
-        );
+        final order = _unshuffledOrder(queue, original, origins);
         state = state.copyWith(
-          queue: restored,
-          currentIndex: restoredIdx >= 0 ? restoredIdx : 0,
+          queue: [for (final i in order) queue[i]],
+          currentIndex: order.indexOf(currentIdx),
           shuffle: false,
         );
       } else {
         state = state.copyWith(shuffle: false);
       }
     }
+  }
+
+  /// Positions in the shuffled [queue], put back in the order of [original].
+  ///
+  /// An item goes back to its own place in [origins]. Items without a usable
+  /// one (added while shuffled, or [origins] does not fit) take a free place of
+  /// the same song, or go to the end.
+  List<int> _unshuffledOrder(
+    List<YtmTrack> queue,
+    List<YtmTrack> original,
+    List<int?>? origins,
+  ) {
+    final places = List<int?>.filled(original.length, null);
+    final unplaced = <int>[];
+    for (var i = 0; i < queue.length; i++) {
+      final origin = origins?.length == queue.length ? origins![i] : null;
+      if (origin != null &&
+          origin >= 0 &&
+          origin < original.length &&
+          places[origin] == null &&
+          original[origin].videoId == queue[i].videoId) {
+        places[origin] = i;
+      } else {
+        unplaced.add(i);
+      }
+    }
+    final freePlaces = <String, List<int>>{};
+    for (var place = original.length - 1; place >= 0; place--) {
+      if (places[place] != null) continue;
+      freePlaces.putIfAbsent(original[place].videoId, () => []).add(place);
+    }
+    final rest = <int>[];
+    for (final i in unplaced) {
+      final free = freePlaces[queue[i].videoId];
+      if (free == null || free.isEmpty) {
+        rest.add(i);
+      } else {
+        places[free.removeLast()] = i;
+      }
+    }
+    return [...places.nonNulls, ...rest];
   }
 
   void cycleRepeatMode() {
@@ -3647,6 +3755,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     _lastUserSeekAt = null;
     _lastUserSeekCompletedAt = null;
     _unshuffledQueue = null;
+    _shuffleOrigins = null;
     _autoplayGeneration++;
     _autoplayToken?.cancel('queue cleared');
     _resetLikeCountState();
@@ -5439,9 +5548,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }) async {
     _lyricsTargetVideoId = track.videoId;
     try {
+      final offsetKey = (state.canonicalCurrentTrack ?? track).videoId;
       await ref
           .read(lyricsSettingsProvider.notifier)
-          .loadOffsetForTrack(track.videoId);
+          .loadOffsetForTrack(offsetKey);
       final outcome = await _fetchLyrics(
         track,
         forceRefresh: forceRefresh,
@@ -5667,6 +5777,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
           for (final item in watchNext.queue)
             if (item.videoId.isNotEmpty && item.videoId != track.videoId) item,
         ];
+        _shuffleOrigins = null;
         state = state.copyWith(queue: merged, currentIndex: 0);
       }
 
@@ -7266,14 +7377,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
     if (explicitQueue == null || explicitQueue.isEmpty) {
       return [track];
     }
-    final filtered = [
-      for (final t in explicitQueue)
-        if (t.isPlayable || t.videoId == track.videoId) t,
-    ];
-    if (!filtered.any((t) => t.videoId == track.videoId)) {
-      return [track, ...filtered];
+    if (!explicitQueue.any((t) => t.videoId == track.videoId)) {
+      return [track, ...explicitQueue];
     }
-    return filtered;
+    return explicitQueue;
   }
 
   /// 再生中の曲にアーティスト・アルバムの ID が無ければ、watch-next の

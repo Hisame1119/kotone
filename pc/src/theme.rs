@@ -422,12 +422,13 @@ pub fn text_dim() -> Color32 {
     Color32::from_rgba_premultiplied(r, g, b, a)
 }
 
-/// Light, dark, or whichever the system uses (Settings › Appearance › Mode).
+/// Light, dark, or whichever the system uses (Settings › Appearance › Mode). Dark until
+/// one is saved, as on mobile; a saved "system" stays, chosen or not (they look the same).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Appearance {
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 
@@ -1918,6 +1919,23 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new installation has no saved mode and starts dark, as on mobile.
+    #[test]
+    fn a_new_installation_starts_dark() {
+        assert_eq!(Appearance::from_key(""), Appearance::Dark);
+        assert_eq!(Appearance::from_key("sepia"), Appearance::Dark, "a value it can't read counts as none");
+    }
+
+    /// A saved mode, "system" included, reads back as it was, and all three can be picked.
+    #[test]
+    fn a_saved_mode_is_kept() {
+        for (key, mode) in [("system", Appearance::System), ("light", Appearance::Light), ("dark", Appearance::Dark)] {
+            assert_eq!(Appearance::from_key(key), mode);
+            assert_eq!(mode.key(), key);
+            assert!(Appearance::ALL.contains(&mode));
+        }
+    }
 
     /// A lyrics font the listener chose stays on a line it covers in part; the app font
     /// (and a theme's) still sets such a line in Inter whole.

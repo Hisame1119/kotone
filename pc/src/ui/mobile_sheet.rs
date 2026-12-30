@@ -16,6 +16,7 @@ pub enum MobileSheet {
         album: Option<String>,
         liked: bool,
         remove: Option<widgets::PlaylistRemove>,
+        remove_history: bool,
         queued: Option<usize>,
     },
     Collection {
@@ -290,6 +291,7 @@ pub fn from_card(c: &crate::model::Card) -> MobileSheet {
             album: c.album.clone(),
             liked: false,
             remove: None,
+            remove_history: false,
             queued: None,
         },
         Target::Artist(id) => MobileSheet::Artist { id: id.clone(), name: c.title.clone(), thumbs: c.thumbs.clone() },
@@ -567,7 +569,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
             };
 
             match sheet {
-                MobileSheet::Song { track, album, liked, remove, queued } => {
+                MobileSheet::Song { track, album, liked, remove, remove_history, queued } => {
                     use super::menu_model::{Ctx, Id, Kind, Surface, build};
                     let (closed, toggled_like) = header(&mut body, &track.thumbs, false, &track.title, &track.artist_line(), Some((&track, liked)));
                     if closed {
@@ -583,6 +585,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                         album: track.album.as_ref().and_then(|a| a.id.as_ref()).is_some_and(|aid| album.as_deref() != Some(aid.as_str())),
                         artist: track.artists.iter().any(|a| a.id.is_some()),
                         remove_playlist: remove.is_some(),
+                        remove_history,
                         queued: queued.is_some(),
                         pin: app.pin_state_of(&format!("v:{}", track.id)),
                         ..Default::default()
@@ -641,6 +644,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, screen: Rect) {
                                         });
                                     }
                                 }
+                                Id::RemoveHistory => app.actions.push(Action::RemoveFromHistory(track.id.clone())),
                                 Id::RemoveQueue => {
                                     if let Some(qi) = queued {
                                         app.actions.push(Action::QueueRemove(qi));

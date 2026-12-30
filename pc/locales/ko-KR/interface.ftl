@@ -37,6 +37,7 @@ ui-add-queue = 대기열에 추가
 ui-remove-queue = 대기열에서 제거
 ui-add-playlist = 재생목록에 추가
 ui-remove-playlist = 재생목록에서 삭제
+ui-remove-history = 기록에서 삭제
 ui-save-library = 라이브러리에 저장
 ui-remove-library = 라이브러리에서 제거
 ui-like = 좋다

@@ -29,6 +29,7 @@ backend-rating = تقييم الأغنية
 backend-channel-switch = جارٍ تبديل القناة
 backend-move-playlist = نقل في قائمة التشغيل
 backend-remove-failed = تعذّرت الإزالة من قائمة التشغيل: { $error }
+backend-remove-history-failed = تعذّرت الإزالة من السجل: { $error }
 backend-delete-playlist-failed = تعذّر حذف قائمة التشغيل: { $error }
 backend-delete-upload-failed = تعذّر حذف «{ $title }»: { $error }
 backend-channel-wait-likes = انتظر حتى تنتهي الإعجابات الجارية

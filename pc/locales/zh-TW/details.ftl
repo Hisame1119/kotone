@@ -29,6 +29,7 @@ backend-rating = 歌曲評分
 backend-channel-switch = 正在切換頻道…
 backend-move-playlist = 在播放清單中移動歌曲
 backend-remove-failed = 無法從播放清單中移除：{ $error }
+backend-remove-history-failed = 無法從歷史記錄中移除：{ $error }
 backend-delete-playlist-failed = 無法刪除播放清單：{ $error }
 backend-delete-upload-failed = 無法刪除「{ $title }」：{ $error }
 backend-channel-wait-likes = 請等正在處理的喜歡操作完成

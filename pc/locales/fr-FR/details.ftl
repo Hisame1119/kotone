@@ -29,6 +29,7 @@ backend-rating = Évaluation du titre
 backend-channel-switch = Changement de chaîne
 backend-move-playlist = Déplacement dans la playlist
 backend-remove-failed = Impossible de retirer de la playlist : { $error }
+backend-remove-history-failed = Impossible de retirer de l'historique : { $error }
 backend-delete-playlist-failed = Impossible de supprimer la playlist : { $error }
 backend-delete-upload-failed = Impossible de supprimer « { $title } » : { $error }
 backend-channel-wait-likes = Attendez que les « J’aime » en cours soient terminés

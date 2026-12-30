@@ -1,6 +1,6 @@
 //! What clicks and keys ask for: the actions pages queue up, and keyboard shortcuts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::backend::{LinkUse, Req, UnlikeVersions};
@@ -442,6 +442,17 @@ impl App {
                 }
                 let playlist = c.id.clone();
                 self.remove_playlist_rows(playlist, &rows);
+            }
+            Action::RemoveFromHistory(video_id) => {
+                if let Some(req) = prepare_history_removal(
+                    self.logged_in,
+                    &self.history_remove_tokens,
+                    &mut self.history_removing,
+                    self.backend.api().epoch(),
+                    video_id,
+                ) {
+                    self.backend.request(req);
+                }
             }
             // The row a queued song was played from; one gone meanwhile stays gone.
             Action::RemoveQueuedFromPlaylist(row) => {
@@ -1218,6 +1229,25 @@ fn now_playing_toggled(open: bool, tab: NpTab, song: bool) -> (bool, NpTab) {
     (!open && song, tab)
 }
 
+/// Prepare a `Req::RemoveFromHistory` without mutating the visible history list or tokens
+/// until the server confirms removal, guarding against signed-out/missing-token/duplicate sends.
+fn prepare_history_removal(
+    logged_in: bool,
+    remove_tokens: &HashMap<String, Vec<String>>,
+    removing: &mut HashSet<String>,
+    epoch: u64,
+    video_id: String,
+) -> Option<Req> {
+    if !logged_in {
+        return None;
+    }
+    let tokens = remove_tokens.get(&video_id).filter(|t| !t.is_empty())?.clone();
+    if !removing.insert(video_id.clone()) {
+        return None;
+    }
+    Some(Req::RemoveFromHistory { video_id, tokens, epoch })
+}
+
 #[cfg(test)]
 mod bare_key_tests {
     use super::*;
@@ -1551,5 +1581,41 @@ mod lyrics_closing_tab_tests {
         // Any other OFF leaves the closing tab alone.
         assert_eq!(lyrics_closing_tab_after_explicit(Some(Related), UpNext, false, true), Some(Related));
         assert_eq!(lyrics_closing_tab_after_explicit(None, Art, false, false), None);
+    }
+}
+
+#[cfg(test)]
+mod history_removal_request_tests {
+    use super::*;
+
+    #[test]
+    fn request_keeps_tokens_guards_duplicates_and_rejects_missing_or_signed_out() {
+        let tokens = HashMap::from([
+            ("a".to_owned(), vec!["t1".to_owned(), "t2".to_owned()]),
+            ("empty".to_owned(), Vec::new()),
+        ]);
+        let mut removing = HashSet::new();
+
+        // Signed out or missing/empty tokens send nothing and do not mark in-flight.
+        assert!(prepare_history_removal(false, &tokens, &mut removing, 7, "a".to_owned()).is_none());
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "missing".to_owned()).is_none());
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "empty".to_owned()).is_none());
+        assert!(removing.is_empty());
+
+        // First valid request builds Req::RemoveFromHistory and marks in-flight while leaving tokens intact.
+        let req = prepare_history_removal(true, &tokens, &mut removing, 7, "a".to_owned()).expect("request built");
+        match req {
+            Req::RemoveFromHistory { video_id, tokens: sent, epoch } => {
+                assert_eq!(video_id, "a");
+                assert_eq!(sent, vec!["t1".to_owned(), "t2".to_owned()]);
+                assert_eq!(epoch, 7);
+            }
+            _ => panic!("expected Req::RemoveFromHistory"),
+        }
+        assert!(removing.contains("a"));
+        assert_eq!(tokens.get("a").map(Vec::len), Some(2));
+
+        // Duplicate request while in-flight is ignored.
+        assert!(prepare_history_removal(true, &tokens, &mut removing, 7, "a".to_owned()).is_none());
     }
 }

@@ -29,6 +29,7 @@ backend-rating = 노래등급
 backend-channel-switch = 채널 전환
 backend-move-playlist = 재생목록으로 이동
 backend-remove-failed = 재생목록에서 제거하지 못했습니다: { $error }
+backend-remove-history-failed = 기록에서 제거하지 못했습니다: { $error }
 backend-delete-playlist-failed = 재생목록을 삭제하지 못했습니다: { $error }
 backend-delete-upload-failed = “{ $title }”을(를) 삭제하지 못했습니다: { $error }
 backend-channel-wait-likes = 진행 중인 좋아요가 끝날 때까지 기다리세요
