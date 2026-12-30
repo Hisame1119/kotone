@@ -506,11 +506,13 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
           allDownloaded:
               allPlayable.isNotEmpty &&
               allPlayable.every((t) => s.isDownloaded(t.videoId)),
+          anyRunning: allPlayable.any((t) => s.isRunning(t.videoId)),
           anyDownloading: allPlayable.any((t) => s.isDownloading(t.videoId)),
         ),
       ),
     );
     final allDownloaded = dlSummary.allDownloaded;
+    final anyRunning = dlSummary.anyRunning;
     final anyDownloading = dlSummary.anyDownloading;
     // 対象の記録は保存の記録の ID と browseId の両方で引く
     final targetRecord = ref.watch(
@@ -820,7 +822,7 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                         artworkUrl: headerArt,
                                                       ),
                                                     ),
-                                              child: anyDownloading
+                                              child: anyRunning
                                                   ? SizedBox(
                                                       width: 18,
                                                       height: 18,
@@ -830,6 +832,12 @@ class _YtmCollectionScreenState extends ConsumerState<YtmCollectionScreen> {
                                                             color: surface
                                                                 .foreground,
                                                           ),
+                                                    )
+                                                  : anyDownloading
+                                                  ? Icon(
+                                                      Icons.schedule_rounded,
+                                                      size: 21,
+                                                      color: surface.foreground,
                                                     )
                                                   : allDownloaded
                                                   ? DownloadedMark.forRecord(
