@@ -12,6 +12,7 @@ import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/orientation_policy_host.dart';
 import 'package:ytm_lyrics_ios/app/tap_target.dart';
+import 'package:ytm_lyrics_ios/core/platform/tv_platform.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_sheet.dart';
@@ -35,6 +36,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/fullscreen_video_screen.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/thermal_power_provider.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/providers/video_quality_provider.dart';
+import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_unison_attribution_bar.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_innertube_client.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_playlist_api.dart';
 import 'package:ytm_lyrics_ios/features/ytm/data/ytm_video_api.dart';
@@ -413,6 +415,7 @@ Future<_Harness> _pumpPlayer(
   bool overlayHost = false,
   bool lowPower = false,
   double overlayProgress = 1.0,
+  bool tvMode = false,
 }) async {
   _setViewport(tester, size);
   final audio = MockAudioBackend();
@@ -438,6 +441,7 @@ Future<_Harness> _pumpPlayer(
         LyricsRepository(providers: lyricsProviders),
       ),
       if (lowPower) effectiveLowPowerProvider.overrideWithValue(true),
+      if (tvMode) isTvModeProvider.overrideWithValue(true),
       if (castOffered) castOfferedProvider.overrideWithValue(true),
     ],
   );
@@ -447,17 +451,22 @@ Future<_Harness> _pumpPlayer(
       .read(playerControllerProvider.notifier)
       .playTrack(queue[initialIndex], queue: queue);
 
-  Widget home = MediaQuery(
-    data: MediaQueryData(
-      size: size,
-      padding: viewPadding,
-      viewPadding: viewPadding,
-      textScaler: TextScaler.linear(textScale),
-    ),
-    child: Scaffold(
-      body: overlayHost
-          ? const PlayerOverlayHost(location: '/home', child: SizedBox.expand())
-          : FullScreenPlayerScreen(overlayProgress: overlayProgress),
+  Widget home = Builder(
+    builder: (context) => MediaQuery(
+      data: MediaQueryData(
+        size: MediaQuery.sizeOf(context),
+        padding: viewPadding,
+        viewPadding: viewPadding,
+        textScaler: TextScaler.linear(textScale),
+      ),
+      child: Scaffold(
+        body: overlayHost
+            ? const PlayerOverlayHost(
+                location: '/home',
+                child: SizedBox.expand(),
+              )
+            : FullScreenPlayerScreen(overlayProgress: overlayProgress),
+      ),
     ),
   );
   if (wrapOrientationHost) {
@@ -1500,12 +1509,21 @@ void main() {
         );
         await _pumpFrames(tester, count: 6);
         await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
-        await _pumpFrames(tester, count: 12);
+        await _pumpFrames(tester, count: 24);
+        await tester.tap(find.byKey(const Key('lyrics_settings_timing_tile')));
+        await _pumpFrames(tester, count: 45);
       }
 
+      // The panel stays over the lyrics; close both to return to the player.
       Future<void> closeLyricsSettingsSheet() async {
-        await tester.tap(find.byKey(const Key('lyrics_settings_close_btn')));
+        await tester.tapAt(const Offset(195, 60));
         await _pumpFrames(tester, count: 12);
+        await tester.fling(
+          find.byKey(const Key('drawer_tab_lyrics_btn')),
+          const Offset(0, 420),
+          1200,
+        );
+        await _pumpFrames(tester, count: 20);
       }
 
       // Open lyrics settings sheet in song mode.
@@ -1533,6 +1551,9 @@ void main() {
             .setMediaMode(PlayerMediaMode.video),
       );
       await _pumpFrames(tester, count: 40);
+      // Fully buffered, so the standing test position is not taken for a
+      // stalled video that falls back to audio (#397).
+      h.video.simulateBufferedPosition(180000);
       expect(
         h.container.read(playerControllerProvider).usesVideoLyricsTiming,
         isTrue,
@@ -1597,6 +1618,344 @@ void main() {
       expect(await readLyricsViewOffset(), 500);
       expect(tester.takeException(), isNull);
     },
+  );
+
+  group('lyrics timing panel (#330)', () {
+    final panel = find.byKey(const Key('lyrics_timing_sheet'));
+    final tile = find.byKey(const Key('lyrics_settings_timing_tile'));
+    final lineTiles = find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_SyncedLyricsLineTile',
+    );
+
+    int activeLine(WidgetTester tester) =>
+        ((tester.widget(lineTiles.first) as dynamic).activeIndexListenable
+                as ValueListenable<int>)
+            .value;
+
+    Rect activeLineRect(WidgetTester tester) => tester.getRect(
+      find.byWidgetPredicate(
+        (w) =>
+            w.runtimeType.toString() == '_SyncedLyricsLineTile' &&
+            (w as dynamic).lineIndex == activeLine(tester),
+      ),
+    );
+
+    Future<void> openSettings(WidgetTester tester) async {
+      // The player's button, or the sheet header's while the drawer is open.
+      await tester.tap(
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w.key == const Key('player_more_btn') ||
+                  w.key == const Key('queue_more_btn') ||
+                  w.key == const Key('lyrics_more_btn'),
+            )
+            .hitTestable()
+            .first,
+      );
+      await _pumpFrames(tester, count: 14);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('player_more_lyrics_settings')),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('player_more_sheet')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await _pumpFrames(tester, count: 6);
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await _pumpFrames(tester, count: 24);
+    }
+
+    Future<void> openPanel(WidgetTester tester) async {
+      await openSettings(tester);
+      await tester.ensureVisible(tile);
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(tile);
+      await _pumpFrames(tester, count: 90);
+      expect(panel, findsOneWidget);
+    }
+
+    Future<_Harness> pumpPaused(
+      WidgetTester tester,
+      Size size, {
+      Locale locale = const Locale('en'),
+      double textScale = 1.0,
+      bool tvMode = false,
+    }) async {
+      final h = await _pumpPlayer(
+        tester,
+        size: size,
+        queue: const [paired1, paired2],
+        lyricsProviders: [_TimedLyricsProvider()],
+        viewPadding: const EdgeInsets.only(top: 24, bottom: 20),
+        locale: locale,
+        textScale: textScale,
+        tvMode: tvMode,
+      );
+      final controller = h.container.read(playerControllerProvider.notifier);
+      await controller.togglePlayPause();
+      await controller.seekToMs(40500);
+      await _pumpFrames(tester, count: 8);
+      return h;
+    }
+
+    for (final (size, locale, scale) in const [
+      (Size(360, 640), Locale('en'), 1.0),
+      (Size(390, 844), Locale('en'), 1.0),
+      (Size(915, 412), Locale('en'), 1.0),
+      (Size(360, 640), Locale('ar'), 1.3),
+      (Size(915, 412), Locale('ar'), 1.3),
+    ]) {
+      testWidgets('keeps the current line above the panel at '
+          '${size.width}x${size.height} ${locale.languageCode} x$scale', (
+        tester,
+      ) async {
+        await pumpPaused(tester, size, locale: locale, textScale: scale);
+        // The landscape player overflows with large text before the panel is
+        // opened (#332); only the panel is checked here.
+        if (scale > 1.0) tester.takeException();
+        await openPanel(tester);
+
+        final before = activeLine(tester);
+        for (var step = 0; step < 2; step++) {
+          final view = tester.getRect(find.byType(LyricsView));
+          final panelTop = tester.getRect(panel).top;
+          final line = activeLineRect(tester);
+          expect(line.top, greaterThanOrEqualTo(view.top));
+          expect(line.bottom, lessThanOrEqualTo(panelTop));
+          final lyrics = tester.widget<LyricsView>(find.byType(LyricsView));
+          expect(lyrics.controlsBottomInset, 0);
+          final fadeStart = computeLyricsFadeStops(
+            height: view.height,
+            effectiveBottomInset: lyrics.extraBottomInset,
+          )[5];
+          // The text itself sits inside the tile's bottom padding. Wrapped
+          // large text may reach into the fade, never under the panel.
+          if (scale == 1.0) {
+            expect(
+              line.bottom - 12,
+              lessThanOrEqualTo(view.top + view.height * fadeStart + 1),
+            );
+          }
+          if (step == 0) {
+            // +2000 ms moves the paused lyrics to the next line at once.
+            final context = tester.element(panel);
+            await ProviderScope.containerOf(context)
+                .read(lyricsSettingsProvider.notifier)
+                .setOffsetMs(2000);
+            await _pumpFrames(tester, count: 40);
+            expect(activeLine(tester), before + 1);
+          }
+        }
+
+        // Controls keep their tap size, and the background is not dimmed.
+        for (final part in const ['minus10', 'plus10', 'reset']) {
+          final box = tester.getSize(find.byKey(Key('lyrics_offset_$part')));
+          expect(box.height, greaterThanOrEqualTo(kMinTapTarget));
+          expect(box.width, greaterThanOrEqualTo(kMinTapTarget));
+        }
+        final dim = tester
+            .widgetList<ColoredBox>(
+              find.descendant(
+                of: find.byWidgetPredicate(
+                  (w) =>
+                      w.runtimeType.toString() ==
+                      '_SpringBottomSheetRouteContainer',
+                ),
+                matching: find.byType(ColoredBox),
+              ),
+            )
+            .first;
+        expect(dim.color.a, 0);
+
+        await tester.tapAt(Offset(size.width / 2, 40));
+        await _pumpFrames(tester, count: 24);
+        expect(panel, findsNothing);
+        final closed = tester.widget<LyricsView>(find.byType(LyricsView));
+        expect(closed.extraBottomInset, 0);
+        expect(closed.controlsBottomInset, greaterThan(0));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('opens the full lyrics from the queue and from half-expanded '
+        'video lyrics, and closes with the system back', (tester) async {
+      final h = await pumpPaused(tester, const Size(390, 844));
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 50);
+      expect(find.byType(LyricsView), findsNothing);
+      await openPanel(tester);
+      expect(find.byType(LyricsView), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 24);
+      expect(panel, findsNothing);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.fling(
+        find.byKey(const Key('drawer_tab_lyrics_btn')),
+        const Offset(0, 420),
+        1200,
+      );
+      await _pumpFrames(tester, count: 40);
+      unawaited(
+        h.container
+            .read(playerControllerProvider.notifier)
+            .setMediaMode(PlayerMediaMode.video),
+      );
+      await _pumpFrames(tester, count: 40);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 50);
+      final halfTop = tester.getRect(find.byType(LyricsView)).top;
+      await openPanel(tester);
+      expect(
+        tester.getRect(find.byType(LyricsView)).top,
+        lessThan(halfTop - 100),
+      );
+      expect(
+        tester.getRect(panel).top,
+        greaterThan(activeLineRect(tester).bottom),
+      );
+      await tester.fling(panel, const Offset(0, 300), 1200);
+      await _pumpFrames(tester, count: 24);
+      expect(panel, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'follows the next song and closes when it has no synced lyrics',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({
+          'lyrics_offset_ms::${paired2.videoId}': 700,
+        });
+        final h = await pumpPaused(tester, const Size(390, 844));
+        final controller = h.container.read(playerControllerProvider.notifier);
+        await openPanel(tester);
+        await controller.skipToNext();
+        await _pumpFrames(tester, count: 30);
+        expect(panel, findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('lyrics_offset_value')))
+              .data,
+          '+700 ms',
+        );
+
+        await controller.playTrack(
+          paired1.copyWith(videoId: 'plain_song'),
+          queue: [paired1.copyWith(videoId: 'plain_song')],
+        );
+        await _pumpFrames(tester, count: 40);
+        expect(panel, findsNothing);
+        expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('keeps the lyrics when the screen is rotated', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        LyricsSettingsNotifier.landscapeLayoutKey: true,
+      });
+      await pumpPaused(tester, const Size(390, 844));
+      await openPanel(tester);
+      for (final size in const [Size(844, 390), Size(390, 844)]) {
+        tester.view.physicalSize = size;
+        await _pumpFrames(tester, count: 60);
+        expect(panel, findsOneWidget);
+        expect(find.byType(LyricsView), findsOneWidget);
+        final view = tester.getRect(find.byType(LyricsView));
+        expect(view.top, lessThan(size.height / 2));
+        expect(activeLineRect(tester).top, greaterThanOrEqualTo(view.top));
+        expect(
+          activeLineRect(tester).bottom,
+          lessThanOrEqualTo(tester.getRect(panel).top),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the settings row is disabled without synced lyrics', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'lyrics_offset_ms::plain_song': -10000,
+      });
+      final handle = tester.ensureSemantics();
+      await _pumpPlayer(
+        tester,
+        size: const Size(360, 640),
+        queue: [paired1.copyWith(videoId: 'plain_song')],
+        lyricsProviders: [_TimedLyricsProvider()],
+        locale: const Locale('ar'),
+        textScale: 1.3,
+      );
+      await openSettings(tester);
+      final value = find.byKey(const Key('lyrics_settings_timing_value'));
+      expect(tester.widget<Text>(value).data, '-10000 ms');
+      expect(tester.widget<Text>(value).textDirection, TextDirection.ltr);
+      expect(
+        tester.getSemantics(tile).flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+      await tester.tap(tile);
+      await _pumpFrames(tester, count: 30);
+      expect(panel, findsNothing);
+      expect(tile, findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt('lyrics_offset_ms::plain_song'), -10000);
+      expect(tester.takeException(), isNull);
+      handle.dispose();
+    });
+
+    testWidgets('keeps the Unison credit above the panel on TV', (
+      tester,
+    ) async {
+      final h = await pumpPaused(tester, const Size(960, 540), tvMode: true);
+      await openPanel(tester);
+      await h.container.read(lyricsSettingsProvider.notifier).setOffsetMs(2000);
+      await _pumpFrames(tester, count: 40);
+      final credit = tester.getRect(find.byType(TvUnisonAttributionBar));
+      expect(credit.bottom, lessThanOrEqualTo(tester.getRect(panel).top));
+      expect(activeLineRect(tester).bottom, lessThanOrEqualTo(credit.top));
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+/// 60 lines of 2 seconds each with a translation; `plain_song` has no timing.
+class _TimedLyricsProvider extends _StaticLyricsProvider {
+  @override
+  LyricsProviderType get type => LyricsProviderType.unison;
+
+  @override
+  Future<LyricsDocument?> fetchLyrics(
+    LyricsQuery query, {
+    CancelToken? cancelToken,
+  }) async => LyricsDocument(
+    videoId: query.videoId,
+    title: query.title,
+    artist: query.artist,
+    syncLevel: query.videoId == 'plain_song'
+        ? LyricsSyncLevel.plain
+        : LyricsSyncLevel.line,
+    lines: [
+      for (var i = 0; i < 60; i++)
+        LyricsLine(
+          index: i,
+          startMs: i * 2000,
+          endMs: (i + 1) * 2000,
+          text: 'Lyric line $i',
+          translation: 'Translated $i',
+          spans: const [],
+        ),
+    ],
+    source: LyricsProviderType.unison,
+    attribution: const LyricsAttribution(
+      providerName: 'Unison',
+      providerUrl: 'https://unison.betterlyrics.org',
+      submitterDisplayName: 'TestCurator',
+      unisonLyricsId: 1,
+    ),
   );
 }
 

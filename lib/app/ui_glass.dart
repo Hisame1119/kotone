@@ -403,9 +403,13 @@ Future<T?> showLiquidGlassSheet<T>({
   bool showDragHandle = true,
   bool lowPowerMode = false,
   double? maxWidth,
+  double barrierOpacity = 0.56,
+  ValueChanged<double>? onHeightChanged,
 }) {
   return showSpringBottomSheet<T>(
     context: context,
+    barrierOpacity: barrierOpacity,
+    onHeightChanged: onHeightChanged,
     builder: (sheetContext) {
       final viewInsetsBottom = MediaQuery.viewInsetsOf(sheetContext).bottom;
       return Padding(

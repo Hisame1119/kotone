@@ -39,6 +39,8 @@ class LyricsOffsetControl extends StatelessWidget {
     this.modeLabel,
     this.modeIcon,
     this.summary,
+    this.compact = false,
+    this.enabled = true,
   });
 
   /// Step of the `-10 ms` / `+10 ms` buttons (the finest adjustment).
@@ -69,11 +71,19 @@ class LyricsOffsetControl extends StatelessWidget {
   /// Optional "global + this track = total" line.
   final String? summary;
 
+  /// One-row layout for short screens: title, value and controls only, without
+  /// the hint, range note and [summary].
+  final bool compact;
+
+  /// `false` keeps the value visible but blocks every change.
+  final bool enabled;
+
   static int _snap(double value) =>
       (value / sliderStepMs).round() * sliderStepMs;
 
   @override
   Widget build(BuildContext context) {
+    if (compact) return _buildCompact(context);
     final l10n = context.l10n;
     final surface = context.kotoneTheme;
     final sliderMs = valueMs.clamp(sliderMinMs, sliderMaxMs);
@@ -160,40 +170,12 @@ class LyricsOffsetControl extends StatelessWidget {
               key: Key('${keyPrefix}_total_summary'),
               style: noteStyle,
             ),
-          Slider(
-            key: Key('${keyPrefix}_slider'),
-            min: sliderMinMs.toDouble(),
-            max: sliderMaxMs.toDouble(),
-            divisions: (sliderMaxMs - sliderMinMs) ~/ sliderStepMs,
-            value: sliderMs.toDouble(),
-            label: isolateOffsetText(context, formatSignedOffsetMs(valueMs)),
-            semanticFormatterCallback: (value) => formatSignedOffsetMs(
-              value.round() == sliderMs ? valueMs : _snap(value),
-            ),
-            onChanged: (value) {
-              final next = _snap(value);
-              // Touching the end where an out-of-range value is pinned must
-              // not overwrite the stored value.
-              if (next != sliderMs) onChanged(next);
-            },
-          ),
+          _buildSlider(context),
           Row(
             children: [
-              Expanded(
-                child: _buildStep(
-                  -buttonStepMs,
-                  'minus$buttonStepMs',
-                  enabled: valueMs > minMs,
-                ),
-              ),
+              Expanded(child: _buildStep(-buttonStepMs, 'minus$buttonStepMs')),
               const SizedBox(width: 8),
-              Expanded(
-                child: _buildStep(
-                  buttonStepMs,
-                  'plus$buttonStepMs',
-                  enabled: valueMs < maxMs,
-                ),
-              ),
+              Expanded(child: _buildStep(buttonStepMs, 'plus$buttonStepMs')),
             ],
           ),
         ],
@@ -201,8 +183,112 @@ class LyricsOffsetControl extends StatelessWidget {
     );
   }
 
+  Widget _buildCompact(BuildContext context) {
+    final surface = context.kotoneTheme;
+    final modeLabel = this.modeLabel;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  key: Key('${keyPrefix}_title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          formatSignedOffsetMs(valueMs),
+                          key: Key('${keyPrefix}_value'),
+                          maxLines: 1,
+                          textDirection: TextDirection.ltr,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: surface.fg(0.70),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (modeLabel != null) ...[
+                      const SizedBox(width: 8),
+                      if (modeIcon != null) ...[
+                        ExcludeSemantics(
+                          child: Icon(
+                            modeIcon,
+                            size: 14,
+                            color: surface.fg(0.76),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          modeLabel,
+                          key: Key('${keyPrefix}_mode'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: surface.fg(0.76),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _buildStep(-buttonStepMs, 'minus$buttonStepMs'),
+          Expanded(child: _buildSlider(context)),
+          _buildStep(buttonStepMs, 'plus$buttonStepMs'),
+          _buildReset(context.l10n.settingsLyricsOffsetReset),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSlider(BuildContext context) {
+    final sliderMs = valueMs.clamp(sliderMinMs, sliderMaxMs);
+    return Slider(
+      key: Key('${keyPrefix}_slider'),
+      min: sliderMinMs.toDouble(),
+      max: sliderMaxMs.toDouble(),
+      divisions: (sliderMaxMs - sliderMinMs) ~/ sliderStepMs,
+      value: sliderMs.toDouble(),
+      label: isolateOffsetText(context, formatSignedOffsetMs(valueMs)),
+      semanticFormatterCallback: (value) => formatSignedOffsetMs(
+        value.round() == sliderMs ? valueMs : _snap(value),
+      ),
+      onChanged: !enabled
+          ? null
+          : (value) {
+              final next = _snap(value);
+              // Touching the end where an out-of-range value is pinned must
+              // not overwrite the stored value.
+              if (next != sliderMs) onChanged(next);
+            },
+    );
+  }
+
   Widget _buildReset(String label) {
-    final onPressed = valueMs == 0 ? null : onReset;
+    final onPressed = !enabled || valueMs == 0 ? null : onReset;
     final modeLabel = this.modeLabel;
     final semanticLabel = modeLabel == null
         ? '$title\n$label'
@@ -225,14 +311,16 @@ class LyricsOffsetControl extends StatelessWidget {
     );
   }
 
-  Widget _buildStep(int deltaMs, String suffix, {required bool enabled}) {
+  Widget _buildStep(int deltaMs, String suffix) {
+    final canStep =
+        enabled && (deltaMs < 0 ? valueMs > minMs : valueMs < maxMs);
     return OutlinedButton(
       key: Key('${keyPrefix}_$suffix'),
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(0, kMinTapTarget),
         padding: const EdgeInsets.symmetric(horizontal: 8),
       ),
-      onPressed: enabled ? () => onAdjust(deltaMs) : null,
+      onPressed: canStep ? () => onAdjust(deltaMs) : null,
       child: Text(
         formatSignedOffsetMs(deltaMs),
         maxLines: 1,

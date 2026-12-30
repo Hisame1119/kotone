@@ -69,6 +69,7 @@ import '../providers/player_providers.dart';
 import '../providers/video_surface_provider.dart';
 import '../widgets/auto_scroll_text.dart';
 import '../widgets/horizontal_track_swipe.dart';
+import '../widgets/lyrics_timing_sheet.dart';
 import '../widgets/player_more_sheet.dart';
 import '../widgets/queue_add_feedback.dart';
 import '../widgets/queue_mini_bar.dart';
@@ -360,6 +361,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   int _lastSyncedQueueIndex = -1;
   int _drawerTabIndex = _pageQueue;
   int _drawerAnimGen = 0;
+
+  /// Height the lyrics timing panel covers; 0 while it is closed.
+  double _timingPanelHeight = 0.0;
   double _drawerDragStartStage = _drawerPeek;
   bool _isWideViewport = false;
 
@@ -645,7 +649,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     if (!mounted || _pendingLayout != target || _displayedLayout == target) {
       return;
     }
-    unawaited(_snapDrawerTo(_drawerPeek));
+    // The timing panel stays open across a rotation and needs the lyrics.
+    if (_timingPanelHeight <= 0) unawaited(_snapDrawerTo(_drawerPeek));
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (disableAnimations) {
@@ -1088,7 +1093,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   ///
   /// On mobile portrait: song-mode lyrics open full, video-mode lyrics and
   /// queue/related open half. Wide viewports always open full.
-  void _openDrawer(int tabIndex, {double? targetStage}) {
+  Future<void> _openDrawer(int tabIndex, {double? targetStage}) {
     final isTvMode = ref.read(isTvModeProvider);
     if (isTvMode && _drawerController.value <= 0.05) {
       _tvFocusBeforeDrawer = FocusManager.instance.primaryFocus;
@@ -1117,13 +1122,11 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             : (clampedTab == _pageLyrics
                   ? (isVideoMode ? _drawerHalf : _drawerFull)
                   : _drawerHalf));
-    unawaited(
-      _snapDrawerTo(resolvedStage).whenComplete(() {
-        if (isTvMode && mounted) {
-          _focusTvDrawerFirst();
-        }
-      }),
-    );
+    return _snapDrawerTo(resolvedStage).whenComplete(() {
+      if (isTvMode && mounted) {
+        _focusTvDrawerFirst();
+      }
+    });
   }
 
   void _closeDrawer() {
@@ -1882,20 +1885,49 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   /// （提供元選択・この曲のオフセット・取得情報）だけを先頭に足す。
   /// 対訳言語・対訳／ローマ字表示などの共通項目は設定画面側に一本化し、
   /// 省電力は…シートと外観設定にあるためここには置かない。
-  Future<void> _showLyricsSettingsSheet(BuildContext context) {
+  Future<void> _showLyricsSettingsSheet(BuildContext context) async {
     final backdrop = ProviderScope.containerOf(
       context,
       listen: false,
     ).read(sheetBackdropProgressProvider);
-    return Navigator.of(context, rootNavigator: true).push<void>(
-      StackedSheetRoute<void>(
-        depth: 1,
-        backdrop: backdrop,
-        settings: const RouteSettings(name: 'lyrics_settings_sheet'),
-        builder: (_) =>
-            _LyricsSettingsSheet(onSelectProvider: _handleSelectLyricsProvider),
-      ),
+    final route = StackedSheetRoute<bool>(
+      depth: 1,
+      backdrop: backdrop,
+      settings: const RouteSettings(name: 'lyrics_settings_sheet'),
+      builder: (_) =>
+          _LyricsSettingsSheet(onSelectProvider: _handleSelectLyricsProvider),
     );
+    final adjustTiming = await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push<bool>(route);
+    if (adjustTiming != true) return;
+    // Wait until the closing sheet no longer scales and dims the player.
+    await route.completed;
+    if (mounted) await _openLyricsTimingPanel();
+  }
+
+  /// Shows the fully expanded lyrics with the per-track timing panel over
+  /// their bottom edge.
+  Future<void> _openLyricsTimingPanel() async {
+    // The snap never completes when a drag interrupts it.
+    await _openDrawer(
+      _pageLyrics,
+      targetStage: _drawerFull,
+    ).timeout(const Duration(seconds: 2), onTimeout: () {});
+    if (!mounted ||
+        _drawerTabIndex != _pageLyrics ||
+        _drawerController.value < 0.99 ||
+        !canAdjustLyricsTiming(ref.read(playerControllerProvider))) {
+      return;
+    }
+    await showLyricsTimingSheet(
+      context,
+      onHeightChanged: (height) {
+        if (mounted) setState(() => _timingPanelHeight = height);
+      },
+    );
+    if (mounted) setState(() => _timingPanelHeight = 0.0);
   }
 
   @override
@@ -5121,6 +5153,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double extraBottomInset = 0.0,
     bool isViewportSettled = true,
   }) {
+    final timingPanelHeight = _timingPanelHeight;
+    if (timingPanelHeight > 0) {
+      // The panel height already includes the bottom safe area.
+      controlsBottomInset = 0.0;
+      extraBottomInset = math.max(extraBottomInset, timingPanelHeight);
+    }
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
     final positionNotifier = ref.watch(playerPositionNotifierProvider);
@@ -5300,7 +5338,12 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 16,
                 4,
                 16,
-                MediaQuery.paddingOf(context).bottom + 8,
+                // Keep the credit above the timing panel.
+                math.max(
+                      MediaQuery.paddingOf(context).bottom,
+                      timingPanelHeight,
+                    ) +
+                    8,
               ),
               child: TvUnisonAttributionBar(
                 source: doc.source,
@@ -7273,7 +7316,7 @@ class _LyricsSettingsSheetState extends State<_LyricsSettingsSheet> {
 }
 
 /// 歌詞設定シートの先頭ページ。共通項目は設定画面の [LyricsSettingsPage]
-/// をそのまま使い、曲別項目（提供元選択・この曲のオフセット・取得情報）
+/// をそのまま使い、曲別項目（提供元選択・この曲のタイミングを開く行・取得情報）
 /// だけを先頭に足す。曲別オフセットの置き先はここに一本化する
 /// （全体オフセットは共通項目側）。
 class _LyricsSettingsRootPage extends ConsumerWidget {
@@ -7287,17 +7330,17 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
     final l10n = context.l10n;
     final surface = context.kotoneTheme;
     final settings = ref.watch(lyricsSettingsProvider);
-    final notifier = ref.read(lyricsSettingsProvider.notifier);
     final playerState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
-    final isVideoTiming = playerState.usesVideoLyricsTiming;
-    final showTimingMode = playerState.hasSeparateVideoLyricsTiming;
-    final trackOffsetMs = settings.trackOffsetMsFor(video: isVideoTiming);
-    final effectiveOffsetMs = settings.effectiveOffsetMsFor(
-      video: isVideoTiming,
+    final canAdjustTiming = canAdjustLyricsTiming(playerState);
+    final trackOffsetMs = settings.trackOffsetMsFor(
+      video: playerState.usesVideoLyricsTiming,
     );
-    String signed(int ms) => isolateOffsetText(context, formatSignedOffset(ms));
+    final timingNotes = [
+      ?lyricsTimingModeLabel(context, playerState),
+      ?lyricsTimingSummary(context, playerState, settings),
+    ];
 
     return LyricsSettingsPage(
       isRoot: true,
@@ -7323,52 +7366,36 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
                 ),
               ),
             ),
-            LyricsOffsetControl(
-              keyPrefix: 'lyrics_offset',
-              title: l10n.playerLyricsTrackOffsetTitle,
-              modeLabel: showTimingMode
-                  ? (isVideoTiming
-                        ? l10n.playerLyricsOffsetModeVideo
-                        : l10n.playerLyricsOffsetModeSong)
-                  : null,
-              modeIcon: showTimingMode
-                  ? (isVideoTiming
-                        ? Icons.smart_display_rounded
-                        : Icons.headphones_rounded)
-                  : null,
-              valueMs: trackOffsetMs,
-              sliderMinMs: LyricsSettingsState.minTrackOffsetSliderMs,
-              sliderMaxMs: LyricsSettingsState.maxTrackOffsetSliderMs,
-              minMs: LyricsSettingsState.minTrackOffsetMs,
-              maxMs: LyricsSettingsState.maxTrackOffsetMs,
-              onChanged: (ms) => unawaited(
-                isVideoTiming
-                    ? notifier.setVideoOffsetMs(ms)
-                    : notifier.setOffsetMs(ms),
+            Semantics(
+              enabled: canAdjustTiming,
+              child: Opacity(
+                opacity: canAdjustTiming ? 1.0 : 0.45,
+                child: SettingsTile(
+                  key: const Key('lyrics_settings_timing_tile'),
+                  leadingIcon: Icons.timer_outlined,
+                  title: l10n.playerLyricsTrackOffsetTitle,
+                  subtitle: timingNotes.isEmpty ? null : timingNotes.join('\n'),
+                  trailing: Text(
+                    formatSignedOffsetMs(trackOffsetMs),
+                    key: const Key('lyrics_settings_timing_value'),
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(fontSize: 13, color: surface.fg(0.55)),
+                  ),
+                  showChevron: canAdjustTiming,
+                  onTap: canAdjustTiming
+                      ? () {
+                          // Close the whole sheet, not the nested page.
+                          if (StackedSheetRoute.maybeOf(context)?.isCurrent ??
+                              false) {
+                            Navigator.of(
+                              context,
+                              rootNavigator: true,
+                            ).pop(true);
+                          }
+                        }
+                      : null,
+                ),
               ),
-              onAdjust: (delta) => unawaited(
-                isVideoTiming
-                    ? notifier.adjustVideoOffsetMs(delta)
-                    : notifier.adjustOffsetMs(delta),
-              ),
-              onReset: () => unawaited(
-                isVideoTiming
-                    ? notifier.resetVideoOffsetMs()
-                    : notifier.resetOffsetMs(),
-              ),
-              summary: settings.globalOffsetMs == 0
-                  ? null
-                  : (isVideoTiming
-                        ? l10n.playerLyricsVideoOffsetSummary(
-                            signed(settings.globalOffsetMs),
-                            signed(trackOffsetMs),
-                            signed(effectiveOffsetMs),
-                          )
-                        : l10n.playerLyricsOffsetSummary(
-                            signed(settings.globalOffsetMs),
-                            signed(trackOffsetMs),
-                            signed(effectiveOffsetMs),
-                          )),
             ),
             if (outcome != null)
               Padding(
