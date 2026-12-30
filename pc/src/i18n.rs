@@ -587,4 +587,100 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn no_stale_ytm_rs_branding_remains_in_any_locale() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+        let mut license_credit_locales = Vec::new();
+        let mut stale = Vec::new();
+
+        for language in LANGUAGES {
+            let lang = language.locale;
+            let dir = root.join(lang);
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+                let src = std::fs::read_to_string(&path).unwrap();
+                for (idx, line) in src.lines().enumerate() {
+                    if line.starts_with("settings-about-license-credit =") {
+                        assert!(
+                            line.contains("grapedjuice/ytm-rs"),
+                            "{lang}/{filename}:{}: upstream GPL credit must retain grapedjuice/ytm-rs",
+                            idx + 1
+                        );
+                        license_credit_locales.push(lang);
+                        continue;
+                    }
+                    if line.to_ascii_lowercase().contains("ytm-rs") {
+                        stale.push(format!("{lang}/{filename}:{}: {}", idx + 1, line.trim()));
+                    }
+                }
+            }
+        }
+
+        assert!(
+            license_credit_locales.contains(&"en-US") && license_credit_locales.contains(&"ja-JP"),
+            "expected settings-about-license-credit in en-US and ja-JP, found: {license_credit_locales:?}"
+        );
+        assert!(stale.is_empty(), "stale ytm-rs references remain ({}):\n{}", stale.len(), stale.join("\n"));
+    }
+
+    #[test]
+    fn kotone_branded_messages_match_english_and_format_cleanly() {
+        let en = bundle("en-US").unwrap();
+        let ja = bundle("ja-JP").unwrap();
+        let en_ids = defined_ids("en-US");
+
+        let mut sample_args = FluentArgs::new();
+        sample_args.set("version", "1.2.3");
+        sample_args.set("kind", "winget");
+        sample_args.set("cmd", "winget uninstall");
+
+        let mut kotone_keys = Vec::new();
+        for id in &en_ids {
+            let Some(en_pat) = en.get_message(id).and_then(|m| m.value()) else { continue };
+            let Some(ja_pat) = ja.get_message(id).and_then(|m| m.value()) else { continue };
+            let en_text = en.format_pattern(en_pat, Some(&sample_args), &mut Vec::new());
+            let ja_text = ja.format_pattern(ja_pat, Some(&sample_args), &mut Vec::new());
+            if en_text.to_ascii_lowercase().contains("kotone") && ja_text.to_ascii_lowercase().contains("kotone") {
+                kotone_keys.push(id.clone());
+            }
+        }
+        assert!(!kotone_keys.is_empty(), "expected Kotone-branded keys in en-US and ja-JP");
+
+        for language in LANGUAGES {
+            let lang = language.locale;
+            let b = bundle(lang).unwrap();
+            for key in &kotone_keys {
+                let Some(pattern) = b.get_message(key).and_then(|m| m.value()) else {
+                    // Partial catalogs fall back to en-US (which already uses Kotone).
+                    continue;
+                };
+                let mut errors = Vec::new();
+                let formatted = b.format_pattern(pattern, Some(&sample_args), &mut errors);
+                assert!(errors.is_empty(), "{lang}: {key} format errors: {errors:?}");
+                assert!(!formatted.trim().is_empty(), "{lang}: {key} formatted empty");
+
+                let lower = formatted.to_ascii_lowercase();
+                assert!(!lower.contains("ytm-rs"), "{lang}: {key} still mentions ytm-rs: {formatted}");
+                assert!(!lower.contains("yt music"), "{lang}: {key} still mentions YT Music: {formatted}");
+                assert!(!formatted.contains("YouTube"), "{lang}: {key} still mentions YouTube: {formatted}");
+
+                if !(lang == "ro-RO" && key == "settings-playback-speed-desc") {
+                    assert!(lower.contains("kotone"), "{lang}: {key} missing Kotone: {formatted}");
+                }
+                if key == "settings-log-files-desc" {
+                    assert!(formatted.contains("kotone.log"), "{lang}: {key} missing kotone.log: {formatted}");
+                    assert!(formatted.contains("kotone.prev.log"), "{lang}: {key} missing kotone.prev.log: {formatted}");
+                }
+                if matches!(key.as_str(), "settings-update-ready" | "window-release-available" | "window-update-to") {
+                    assert!(formatted.contains("1.2.3"), "{lang}: {key} missing version placeholder: {formatted}");
+                }
+                if key == "settings-another-copy-desc" {
+                    assert!(formatted.contains("winget"), "{lang}: {key} missing kind placeholder: {formatted}");
+                    assert!(formatted.contains("winget uninstall"), "{lang}: {key} missing cmd placeholder: {formatted}");
+                }
+            }
+        }
+    }
 }
