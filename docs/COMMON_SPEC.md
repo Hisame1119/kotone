@@ -43,6 +43,7 @@
   - 再生／一時停止: `Key('player_play_pause_semantics')`、ラベルは `commonPlay`／`commonPause`／読み込み中 `menuLoading`。
   - ダウンロード: `Key('player_download_semantics')`、ラベルはツールチップと同じ文言（状態・待機順序を含む）。
 - 選択状態のあるチップは `MinTapTarget(selected:)` で選択状態を読み上げに出す。
+- 検索画面の種類チップ（`SearchScreen`）はアイコンと文字ラベル（`searchFilter*`）を並べて横スクロール表示し、固定高さにせず文字拡大に合わせて伸ばす（#347）。
 - 設定シートのヘッダー（`SheetHeaderBar`）は、先頭側に戻る（`SheetCircleButton` 塗りあり）、下位ページの末尾側に閉じる（`filled: false`、シート全体を閉じる）。配置は変えない。両端の置き位置は見た目の円の端が 12 になる 7（`_edgeInset`）。
 - 破壊的操作（ログアウト・削除）は確認ダイアログを挟む（`account_sheet.dart` の `_confirmSignOut`、`destructive: true`）。
 - 再生時間 `mm:ss`、シークバー、再生操作の並びは RTL でも反転しない（`Directionality(textDirection: TextDirection.ltr)` で固定）。
