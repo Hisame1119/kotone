@@ -557,19 +557,32 @@ void main() {
             break;
           }
         }
-        if (clippedLeading != null) {
-          final leadingFinder = find.byKey(
-            Key('search_filter_${clippedLeading.name}'),
+        if (clippedLeading == null) {
+          final songsRect = tester.getRect(
+            find.byKey(const Key('search_filter_songs')),
           );
-          final beforeLeading = tester.getRect(leadingFinder);
-          await tester.tapAt(
-            Offset(beforeLeading.right / 2, beforeLeading.center.dy),
+          controller.jumpTo(
+            (controller.offset + songsRect.left + songsRect.width / 2).clamp(
+              0.0,
+              controller.position.maxScrollExtent,
+            ),
           );
           await tester.pumpAndSettle();
-          final afterLeading = tester.getRect(leadingFinder);
-          expect(afterLeading.left, greaterThanOrEqualTo(0));
-          expect(afterLeading.right, lessThanOrEqualTo(360));
+          clippedLeading = YtmSearchFilter.songs;
         }
+        final leadingFinder = find.byKey(
+          Key('search_filter_${clippedLeading.name}'),
+        );
+        final beforeLeading = tester.getRect(leadingFinder);
+        expect(beforeLeading.left, lessThan(0));
+        expect(beforeLeading.right, greaterThan(0));
+        await tester.tapAt(
+          Offset(beforeLeading.right / 2, beforeLeading.center.dy),
+        );
+        await tester.pumpAndSettle();
+        final afterLeading = tester.getRect(leadingFinder);
+        expect(afterLeading.left, greaterThanOrEqualTo(0));
+        expect(afterLeading.right, lessThanOrEqualTo(360));
 
         // Scroll to the end and select playlists, then trigger an external search request.
         controller.jumpTo(controller.position.maxScrollExtent);
