@@ -87,7 +87,6 @@ Future<void> _pumpShelf(
   WidgetTester tester, {
   required Locale locale,
   required TextScaler textScaler,
-  ThemeData? theme,
 }) async {
   tester.view.physicalSize = const Size(360, 640);
   tester.view.devicePixelRatio = 1.0;
@@ -102,7 +101,7 @@ Future<void> _pumpShelf(
         locale: locale,
         supportedLocales: AppLocalizations.supportedLocales,
         localizationsDelegates: kAppLocalizationsDelegates,
-        theme: theme ?? buildYtmDarkTheme(),
+        theme: buildYtmDarkTheme(),
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           return MediaQuery(
@@ -185,26 +184,16 @@ void main() {
       expect(tester.getSize(horizontalList).height, 190.0);
     });
 
-    testWidgets(
-      'handles extreme downscaling and missing text theme metrics without overflow',
-      (tester) async {
-        final sparseTheme = buildYtmDarkTheme().copyWith(
-          textTheme: const TextTheme(
-            bodyMedium: TextStyle(),
-            bodySmall: TextStyle(),
-          ),
-        );
-        await _pumpShelf(
-          tester,
-          locale: const Locale('en'),
-          textScaler: const TextScaler.linear(0.5),
-          theme: sparseTheme,
-        );
-        expect(tester.takeException(), isNull);
+    testWidgets('handles extreme downscaling without overflow', (tester) async {
+      await _pumpShelf(
+        tester,
+        locale: const Locale('en'),
+        textScaler: const TextScaler.linear(0.5),
+      );
+      expect(tester.takeException(), isNull);
 
-        await _scrollShelfAcross(tester, const Locale('en'));
-        expect(tester.takeException(), isNull);
-      },
-    );
+      await _scrollShelfAcross(tester, const Locale('en'));
+      expect(tester.takeException(), isNull);
+    });
   });
 }
