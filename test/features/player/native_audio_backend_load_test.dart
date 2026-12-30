@@ -15,6 +15,7 @@ import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
 import 'package:ytm_lyrics_ios/features/player/data/fragmented_audio_playlist.dart';
 import 'package:ytm_lyrics_ios/features/player/data/native_audio_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/domain/missing_media_detector.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 
@@ -284,6 +285,23 @@ void main() {
     DeviceLog.clearForTest();
     states.clear();
     return platform.engine..calls.clear();
+  }
+
+  /// Completes once an active detector would have reported the position staying
+  /// past [bufferedEnd].
+  Future<void> overrunJudged(Duration bufferedEnd) async {
+    final overrunMs =
+        bufferedEnd.inMilliseconds + MissingMediaDetector.overrunMs;
+    final held = Stopwatch();
+    await for (final positionMs in backend.positionMsStream) {
+      if (positionMs < overrunMs) continue;
+      // Positions arrive here after the backend has judged them, so this one
+      // may have been judged just before the hold time was over. The next one
+      // is judged after it.
+      if (held.elapsed >= MissingMediaDetector.holdTime) break;
+      held.start();
+    }
+    await backend.positionMsStream.first;
   }
 
   void expectNoSecrets() {
@@ -575,11 +593,17 @@ void main() {
         engine.buffered = const Duration(seconds: 20);
         await load();
         await backend.play();
+        // Listen before the position moves past the buffered end.
+        final judged = packaged
+            ? backend.stateStream.firstWhere(
+                (s) => s.missingMediaFromMs != null,
+              )
+            : overrunJudged(engine.buffered);
         engine.emit(
           ProcessingStateMessage.ready,
           position: const Duration(seconds: 22),
         );
-        await _settle(2600);
+        await judged;
         expect(
           states.map((s) => s.missingMediaFromMs).nonNulls,
           packaged ? [20000] : isEmpty,

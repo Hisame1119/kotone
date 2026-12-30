@@ -20,8 +20,10 @@
 //! Exceptions, stated plainly:
 //! - On Desktop the player bar's strip sits outside now playing's content
 //!   and scrim region, so `player-bar` stays a sublayer just above now
-//!   playing (see `apply`) and the bar remains usable there. The Compact
-//!   mini bar and navigation have no such strip: they are rank 2.
+//!   playing (see `apply`) and the bar remains usable there. A bar pinned by
+//!   "Always show the mini player" uses the same layer; the hero cover flies
+//!   over it, out of its thumbnail and back. The Compact mini bar and
+//!   navigation have no such strip: they are rank 2.
 //! - Ranks 1 and 6 are not managed here. Page content stays on egui's
 //!   default `Order::Background` layer and tooltips / the autoscroll marker
 //!   on `Order::Tooltip`; `apply` neither inserts nor re-orders them, so
@@ -181,11 +183,11 @@ pub(super) fn apply(ctx: &egui::Context) {
     ] {
         ctx.move_to_top(layer);
     }
-    // Sublayers ride just above their parent: the hero cover over now
-    // playing, and the Desktop player bar strip over now playing's backdrop
-    // (its content and scrim stop above the strip).
-    ctx.set_sublayer(now_playing(), hero_cover());
+    // Sublayers ride just above their parent: the Desktop player bar strip
+    // over now playing's backdrop, and the hero cover over both, since it
+    // flies out of the bar's thumbnail.
     ctx.set_sublayer(now_playing(), player_bar());
+    ctx.set_sublayer(now_playing(), hero_cover());
     // `Order::Foreground`: the hover mini bar under the window buttons, and
     // notch items over the notch body.
     ctx.move_to_top(np_overlay_mini_bar());
@@ -241,8 +243,8 @@ mod tests {
             compact_mini_bar(),
             floating_bar(),
             now_playing(),
-            hero_cover(),
             player_bar(),
+            hero_cover(),
             queue_float(),
             settings_sheet(),
             mobile_bottom_sheet(),

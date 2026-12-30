@@ -1,6 +1,7 @@
 // Embed the app icon into the Windows executable (Explorer, taskbar, shortcuts).
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon/kotone.ico");
+    println!("cargo:rerun-if-env-changed=YTM_VERSION");
     theme_presets();
     locales();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -8,12 +9,49 @@ fn main() {
             // Export `RTSSHooksCompatibility` from the executable so RTSS can read it.
             println!("cargo:rustc-link-arg=/EXPORT:RTSSHooksCompatibility,DATA");
         }
-        winresource::WindowsResource::new()
+        let mut resource = winresource::WindowsResource::new();
+        resource
             .set_icon("assets/icon/kotone.ico")
-            .set_manifest(MANIFEST)
-            .compile()
-            .expect("failed to embed Windows icon");
+            .set_manifest(MANIFEST);
+        // The version the app shows (src/update.rs `build_version`): the release
+        // workflow's YTM_VERSION, or Cargo.toml's when it is not set. winresource
+        // defaults to Cargo.toml's, so only YTM_VERSION needs applying here.
+        if let Ok(version) = std::env::var("YTM_VERSION") {
+            let version = version.trim();
+            if !version.is_empty() {
+                let numeric = windows_version(version);
+                resource
+                    .set("FileVersion", version)
+                    .set("ProductVersion", version)
+                    .set_version_info(winresource::VersionInfo::FILEVERSION, numeric)
+                    .set_version_info(winresource::VersionInfo::PRODUCTVERSION, numeric);
+            }
+        }
+        resource.compile().expect("failed to embed Windows icon");
     }
+}
+
+// A version as Windows file information holds it: four 16-bit numbers, from the
+// numeric part of a version like `0.2.1` or `0.2.2-nightly.20261230`.
+fn windows_version(version: &str) -> u64 {
+    let base = version.split(['-', '+']).next().unwrap_or_default();
+    let mut parts = [0_u64; 4];
+    let mut count = 0;
+    for part in base.split('.') {
+        assert!(
+            count < 4,
+            "YTM_VERSION {version:?} is not a valid Windows file version"
+        );
+        parts[count] = part.parse::<u16>().unwrap_or_else(|_| {
+            panic!("YTM_VERSION {version:?} is not a valid Windows file version")
+        }) as u64;
+        count += 1;
+    }
+    assert!(
+        count > 0 && !base.is_empty(),
+        "YTM_VERSION {version:?} is not a valid Windows file version"
+    );
+    parts[0] << 48 | parts[1] << 32 | parts[2] << 16 | parts[3]
 }
 
 // The segment heap returns freed memory to the OS far more readily than the default

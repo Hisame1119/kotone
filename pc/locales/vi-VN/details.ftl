@@ -29,6 +29,7 @@ backend-rating = Xếp hạng bài hát
 backend-channel-switch = Chuyển kênh
 backend-move-playlist = Di chuyển trong danh sách phát
 backend-remove-failed = Không gỡ được khỏi danh sách phát: { $error }
+backend-remove-history-failed = Không xóa được khỏi nhật ký: { $error }
 backend-delete-playlist-failed = Không xóa được danh sách phát: { $error }
 backend-delete-upload-failed = Không xóa được "{ $title }": { $error }
 backend-channel-wait-likes = Hãy đợi các lượt thích đang gửi xong

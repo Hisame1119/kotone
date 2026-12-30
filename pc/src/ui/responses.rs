@@ -1,20 +1,20 @@
 //! What the backend answers, applied to the app.
 
-use std::collections::HashSet;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
-use crate::model::{ShelfKind, Target, Track};
-use crate::ytm::{HomePage, Scope};
+use crate::model::{Shelf, ShelfKind, Target, Track};
+use crate::ytm::{HistoryList, HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Selection, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -268,8 +268,14 @@ impl App {
                 self.pin_observe_shelves(&page.shelves, page.pin_fetch_seq);
                 self.on_home(page);
             }
-            Resp::HomeMore(page) => {
+            Resp::HomeMore(mut page) => {
                 self.pin_observe_shelves(&page.shelves, page.pin_fetch_seq);
+                let now_inst = Instant::now();
+                prune_recently_removed_history(&mut self.recently_removed_history, now_inst);
+                if !self.recently_removed_history.is_empty() {
+                    let removed = &self.recently_removed_history;
+                    filter_removed_history_from_shelves(&mut page.shelves, removed, |id| self.is_pinned_song(id));
+                }
                 if let Some(h) = &mut self.home {
                     h.shelves.extend(page.shelves);
                     h.continuation = page.continuation;
@@ -456,9 +462,54 @@ impl App {
                 }
                 self.loading = false;
             }
-            Resp::History(h) => {
-                self.history = Some(h);
+            Resp::History(mut list) => {
+                prune_recently_removed_history(&mut self.recently_removed_history, Instant::now());
+                filter_history_list(&mut list, &self.recently_removed_history);
+                self.history = Some(list.tracks);
+                self.history_remove_tokens = list.remove_tokens;
                 self.loading = false;
+            }
+            Resp::HistoryRemoved { video_id, epoch, error } => {
+                let is_pinned = self.is_pinned_song(&video_id);
+                let outcome = apply_history_removed(
+                    HistoryRemovalArgs {
+                        history: &mut self.history,
+                        remove_tokens: &mut self.history_remove_tokens,
+                        removing: &mut self.history_removing,
+                        recently_removed: &mut self.recently_removed_history,
+                        home: &mut self.home,
+                        home_stale: &mut self.home_stale,
+                        selection: &mut self.selection,
+                        current_epoch: self.backend.api().epoch(),
+                        video_id,
+                        epoch,
+                        error,
+                        is_pinned,
+                        now: Instant::now(),
+                    },
+                );
+                if outcome.removed {
+                    if let Some(h) = self.home.as_ref().filter(|h| !self.home_mood && !h.shelves.is_empty() && !h.chips.iter().any(|c| c.selected)) {
+                        let cache = super::HomeCache {
+                            logged_in: self.logged_in,
+                            hl: self.locale.hl.to_owned(),
+                            gl: self.locale.gl.to_owned(),
+                            videos: self.home_videos,
+                            chips: h.chips.clone(),
+                            shelves: h.shelves.clone(),
+                        };
+                        super::HomeCache::store(self.backend.data_dir(), Some(cache));
+                    } else {
+                        super::HomeCache::store(self.backend.data_dir(), None);
+                    }
+                    if self.page == Page::Home && !self.home_loading && !self.home_mood {
+                        self.home_loading = true;
+                        self.request_home(None);
+                    }
+                }
+                if let Some(msg) = outcome.toast {
+                    self.toast(msg);
+                }
             }
             Resp::UploadDeleted(t) => {
                 self.set_uploads(t);
@@ -1110,7 +1161,12 @@ impl App {
     }
 
     /// The home feed, replacing the one shown.
-    fn on_home(&mut self, page: HomePage) {
+    fn on_home(&mut self, mut page: HomePage) {
+        prune_recently_removed_history(&mut self.recently_removed_history, Instant::now());
+        if !self.recently_removed_history.is_empty() {
+            let removed = &self.recently_removed_history;
+            filter_removed_history_from_shelves(&mut page.shelves, removed, |id| self.is_pinned_song(id));
+        }
         // Until the account menu answers (Req::Account).
         if self.account_avatar.is_none() {
             self.account_avatar = page.shelves.iter().find(|s| s.own).and_then(|s| s.strap_thumb.clone());
@@ -1395,6 +1451,9 @@ impl App {
         self.sidebar_cache = None;
         self.library = None;
         self.history = None;
+        self.history_remove_tokens.clear();
+        self.history_removing.clear();
+        self.recently_removed_history.clear();
         self.uploads = None;
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
@@ -1582,6 +1641,122 @@ fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {
     }
 }
 
+/// How long a confirmed watch-history removal suppresses stale re-appearance from
+/// `FEmusic_history` / `FEmusic_home` while YouTube Music propagates the change.
+const RECENTLY_REMOVED_HISTORY_TTL: Duration = Duration::from_secs(60);
+
+fn prune_recently_removed_history(map: &mut HashMap<String, Instant>, now: Instant) {
+    map.retain(|_, at| now.saturating_duration_since(*at) < RECENTLY_REMOVED_HISTORY_TTL);
+}
+
+fn filter_history_list(list: &mut HistoryList, removed: &HashMap<String, Instant>) {
+    if removed.is_empty() {
+        return;
+    }
+    list.tracks.retain(|t| !removed.contains_key(&t.id));
+    list.remove_tokens.retain(|id, _| !removed.contains_key(id));
+}
+
+fn remove_song_from_speed_dial_shelves(shelves: &mut [Shelf], video_id: &str, is_pinned: bool) {
+    if is_pinned {
+        return;
+    }
+    for shelf in shelves.iter_mut().filter(|s| s.speed_dial) {
+        let shelf_pinned = shelf
+            .pin_observed
+            .iter()
+            .any(|(c, pinned)| *pinned && matches!(&c.target, Target::Song(t) if t.id == video_id));
+        if shelf_pinned {
+            continue;
+        }
+        match &mut shelf.kind {
+            ShelfKind::Cards(cards) => cards.retain(|c| !matches!(&c.target, Target::Song(t) if t.id == video_id)),
+            ShelfKind::Songs { tracks, .. } => tracks.retain(|t| t.id != video_id),
+        }
+    }
+}
+
+fn filter_removed_history_from_shelves(shelves: &mut [Shelf], removed: &HashMap<String, Instant>, mut is_pinned: impl FnMut(&str) -> bool) {
+    if removed.is_empty() {
+        return;
+    }
+    for shelf in shelves.iter_mut().filter(|s| s.speed_dial) {
+        let pinned_in_shelf: HashSet<String> = shelf
+            .pin_observed
+            .iter()
+            .filter_map(|(c, pinned)| {
+                (*pinned).then_some(&c.target).and_then(|t| match t {
+                    Target::Song(song) => Some(song.id.clone()),
+                    _ => None,
+                })
+            })
+            .collect();
+        match &mut shelf.kind {
+            ShelfKind::Cards(cards) => cards.retain(|c| {
+                !matches!(&c.target, Target::Song(t) if removed.contains_key(&t.id) && !is_pinned(&t.id) && !pinned_in_shelf.contains(&t.id))
+            }),
+            ShelfKind::Songs { tracks, .. } => {
+                tracks.retain(|t| !(removed.contains_key(&t.id) && !is_pinned(&t.id) && !pinned_in_shelf.contains(&t.id)))
+            }
+        }
+    }
+}
+
+struct HistoryRemovalArgs<'a> {
+    history: &'a mut Option<Vec<Track>>,
+    remove_tokens: &'a mut HashMap<String, Vec<String>>,
+    removing: &'a mut HashSet<String>,
+    recently_removed: &'a mut HashMap<String, Instant>,
+    home: &'a mut Option<HomeState>,
+    home_stale: &'a mut bool,
+    selection: &'a mut Selection,
+    current_epoch: u64,
+    video_id: String,
+    epoch: u64,
+    error: Option<String>,
+    is_pinned: bool,
+    now: Instant,
+}
+
+struct HistoryRemovedOutcome {
+    removed: bool,
+    toast: Option<String>,
+}
+
+fn apply_history_removed(args: HistoryRemovalArgs<'_>) -> HistoryRemovedOutcome {
+    if args.epoch != args.current_epoch {
+        return HistoryRemovedOutcome { removed: false, toast: None };
+    }
+    args.removing.remove(&args.video_id);
+    if let Some(msg) = args.error {
+        return HistoryRemovedOutcome { removed: false, toast: Some(msg) };
+    }
+    if let Some(list) = args.history.as_mut()
+        && let Some(i) = list.iter().position(|t| t.id == args.video_id)
+    {
+        list.remove(i);
+        if args.selection.page == Some(Page::Library(LibTab::History)) {
+            let shift = |r: usize| match r {
+                r if r == i => None,
+                r if r > i => Some(r - 1),
+                r => Some(r),
+            };
+            args.selection.rows = args.selection.rows.iter().filter_map(|&r| shift(r)).collect();
+            args.selection.anchor = args.selection.anchor.and_then(shift);
+        }
+    }
+    args.remove_tokens.remove(&args.video_id);
+    args.recently_removed.insert(args.video_id.clone(), args.now);
+    if let Some(h) = args.home.as_mut() {
+        remove_song_from_speed_dial_shelves(&mut h.shelves, &args.video_id, args.is_pinned);
+    }
+    *args.home_stale = true;
+    HistoryRemovedOutcome {
+        removed: true,
+        toast: Some(crate::tr!("status-removed-history").to_owned()),
+    }
+}
+
 /// A Home page (or more of it) parsed under the other Show music videos on Home setting:
 /// asked for before it was switched, and answered after.
 fn home_is_stale(page: &HomePage, home_videos: bool) -> bool {
@@ -1733,5 +1908,249 @@ mod tests {
         let q = queue(&["a", "b", "c"]);
         assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), true), None);
         assert_eq!(remote_jump(&q, Some(0), 1, None, true), None);
+    }
+}
+
+#[cfg(test)]
+mod history_removal_tests {
+    use super::*;
+    use crate::model::Card;
+
+    fn track(id: &str) -> Track {
+        Track { id: id.to_owned(), title: format!("Song {id}"), ..Default::default() }
+    }
+
+    fn song_card(id: &str) -> Card {
+        Card {
+            title: format!("Song {id}"),
+            subtitle: String::new(),
+            thumbs: Vec::new(),
+            target: Target::Song(track(id)),
+            round: false,
+            links: Vec::new(),
+            album: None,
+        }
+    }
+
+    fn speed_dial_shelf(ids: &[&str], pinned: &[&str]) -> Shelf {
+        let cards: Vec<Card> = ids.iter().map(|id| song_card(id)).collect();
+        let pin_observed = pinned.iter().map(|id| (song_card(id), true)).collect();
+        Shelf {
+            title: "Listen again".to_owned(),
+            strapline: None,
+            strap_thumb: None,
+            own: true,
+            speed_dial: true,
+            kind: ShelfKind::Cards(cards),
+            pin_observed,
+        }
+    }
+
+    fn other_shelf(ids: &[&str]) -> Shelf {
+        Shelf {
+            title: "Quick picks".to_owned(),
+            strapline: None,
+            strap_thumb: None,
+            own: false,
+            speed_dial: false,
+            kind: ShelfKind::Cards(ids.iter().map(|id| song_card(id)).collect()),
+            pin_observed: Vec::new(),
+        }
+    }
+
+    fn home_state(shelves: Vec<Shelf>) -> HomeState {
+        HomeState {
+            chips: Vec::new(),
+            shelves,
+            continuation: None,
+            loading_more: None,
+            picks_loading: false,
+            picks_expanded: false,
+        }
+    }
+
+    fn shelf_song_ids(shelf: &Shelf) -> Vec<String> {
+        match &shelf.kind {
+            ShelfKind::Cards(cards) => cards
+                .iter()
+                .filter_map(|c| match &c.target {
+                    Target::Song(t) => Some(t.id.clone()),
+                    _ => None,
+                })
+                .collect(),
+            ShelfKind::Songs { tracks, .. } => tracks.iter().map(|t| t.id.clone()).collect(),
+        }
+    }
+
+    #[test]
+    fn confirmed_removal_drops_history_updates_unpinned_home_and_suppresses_stale_reload() {
+        let now = Instant::now();
+        let mut history = Some(vec![track("a"), track("b"), track("c")]);
+        let mut tokens = HashMap::from([("a".to_owned(), vec!["t1".to_owned()]), ("b".to_owned(), vec!["t2".to_owned()])]);
+        let mut removing = HashSet::from(["b".to_owned()]);
+        let mut recently_removed = HashMap::new();
+        let mut home = Some(home_state(vec![speed_dial_shelf(&["a", "b"], &[]), other_shelf(&["b", "c"])]));
+        let mut home_stale = false;
+        let mut selection = Selection { page: Some(Page::Library(LibTab::History)), rows: [0, 1, 2].into_iter().collect(), anchor: Some(2), active: true };
+
+        let out = apply_history_removed(HistoryRemovalArgs {
+            history: &mut history,
+            remove_tokens: &mut tokens,
+            removing: &mut removing,
+            recently_removed: &mut recently_removed,
+            home: &mut home,
+            home_stale: &mut home_stale,
+            selection: &mut selection,
+            current_epoch: 5,
+            video_id: "b".to_owned(),
+            epoch: 5,
+            error: None,
+            is_pinned: false,
+            now,
+        });
+
+        assert!(out.removed);
+        assert_eq!(out.toast.as_deref(), Some(crate::tr!("status-removed-history")));
+        assert!(!removing.contains("b"));
+        assert_eq!(history.as_ref().unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["a", "c"]);
+        assert!(!tokens.contains_key("b"));
+        assert!(tokens.contains_key("a"));
+        // Selection indices shifted cleanly around removed index 1.
+        assert_eq!(selection.rows, [0, 1].into_iter().collect());
+        assert_eq!(selection.anchor, Some(1));
+        // Home speed_dial updated, unrelated shelf untouched, home_stale marked.
+        assert!(home_stale);
+        let shelves = &home.as_ref().unwrap().shelves;
+        assert_eq!(shelf_song_ids(&shelves[0]), vec!["a"]);
+        assert_eq!(shelf_song_ids(&shelves[1]), vec!["b", "c"]);
+
+        // Immediate reload within 60s still suppresses "b" on both history and speed_dial.
+        let mut reloaded_history = HistoryList {
+            tracks: vec![track("a"), track("b")],
+            remove_tokens: HashMap::from([("a".to_owned(), vec!["t1".to_owned()]), ("b".to_owned(), vec!["t2".to_owned()])]),
+        };
+        filter_history_list(&mut reloaded_history, &recently_removed);
+        assert_eq!(reloaded_history.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["a"]);
+        assert!(!reloaded_history.remove_tokens.contains_key("b"));
+
+        let mut reloaded_shelves = vec![speed_dial_shelf(&["a", "b"], &[]), other_shelf(&["b"])];
+        filter_removed_history_from_shelves(&mut reloaded_shelves, &recently_removed, |_| false);
+        assert_eq!(shelf_song_ids(&reloaded_shelves[0]), vec!["a"]);
+        assert_eq!(shelf_song_ids(&reloaded_shelves[1]), vec!["b"]);
+
+        // After 60s TTL, suppression expires.
+        prune_recently_removed_history(&mut recently_removed, now + RECENTLY_REMOVED_HISTORY_TTL);
+        assert!(recently_removed.is_empty());
+    }
+
+    #[test]
+    fn pinned_song_stays_on_home_speed_dial_after_history_removal() {
+        let now = Instant::now();
+        let mut history = Some(vec![track("p1"), track("u1")]);
+        let mut tokens = HashMap::from([("p1".to_owned(), vec!["tp1".to_owned()])]);
+        let mut removing = HashSet::from(["p1".to_owned()]);
+        let mut recently_removed = HashMap::new();
+        let mut home = Some(home_state(vec![speed_dial_shelf(&["p1", "u1"], &[])]));
+        let mut home_stale = false;
+        let mut selection = Selection::default();
+
+        let out = apply_history_removed(HistoryRemovalArgs {
+            history: &mut history,
+            remove_tokens: &mut tokens,
+            removing: &mut removing,
+            recently_removed: &mut recently_removed,
+            home: &mut home,
+            home_stale: &mut home_stale,
+            selection: &mut selection,
+            current_epoch: 1,
+            video_id: "p1".to_owned(),
+            epoch: 1,
+            error: None,
+            is_pinned: true,
+            now,
+        });
+
+        assert!(out.removed);
+        assert_eq!(history.as_ref().unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["u1"]);
+        assert_eq!(shelf_song_ids(&home.as_ref().unwrap().shelves[0]), vec!["p1", "u1"]);
+
+        // On Home reload, both local pin predicate and server `pin_observed` preserve it.
+        let mut reloaded_local = vec![speed_dial_shelf(&["p1", "u1"], &[])];
+        filter_removed_history_from_shelves(&mut reloaded_local, &recently_removed, |id| id == "p1");
+        assert_eq!(shelf_song_ids(&reloaded_local[0]), vec!["p1", "u1"]);
+
+        let mut reloaded_server = vec![speed_dial_shelf(&["p1", "u1"], &["p1"])];
+        filter_removed_history_from_shelves(&mut reloaded_server, &recently_removed, |_| false);
+        assert_eq!(shelf_song_ids(&reloaded_server[0]), vec!["p1", "u1"]);
+    }
+
+    #[test]
+    fn failed_removal_keeps_history_tokens_and_home_and_shows_error() {
+        let now = Instant::now();
+        let mut history = Some(vec![track("a"), track("b")]);
+        let mut tokens = HashMap::from([("a".to_owned(), vec!["t1".to_owned()])]);
+        let mut removing = HashSet::from(["a".to_owned()]);
+        let mut recently_removed = HashMap::new();
+        let mut home = Some(home_state(vec![speed_dial_shelf(&["a", "b"], &[])]));
+        let mut home_stale = false;
+        let mut selection = Selection::default();
+
+        let out = apply_history_removed(HistoryRemovalArgs {
+            history: &mut history,
+            remove_tokens: &mut tokens,
+            removing: &mut removing,
+            recently_removed: &mut recently_removed,
+            home: &mut home,
+            home_stale: &mut home_stale,
+            selection: &mut selection,
+            current_epoch: 2,
+            video_id: "a".to_owned(),
+            epoch: 2,
+            error: Some("Couldn't remove from history: refused".to_owned()),
+            is_pinned: false,
+            now,
+        });
+
+        assert!(!out.removed);
+        assert_eq!(out.toast.as_deref(), Some("Couldn't remove from history: refused"));
+        assert!(!removing.contains("a"), "in-flight guard cleared so user can retry");
+        assert_eq!(history.as_ref().unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
+        assert!(tokens.contains_key("a"), "tokens kept for retry");
+        assert!(recently_removed.is_empty());
+        assert!(!home_stale);
+        assert_eq!(shelf_song_ids(&home.as_ref().unwrap().shelves[0]), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn stale_epoch_response_is_ignored() {
+        let now = Instant::now();
+        let mut history = Some(vec![track("a")]);
+        let mut tokens = HashMap::from([("a".to_owned(), vec!["t1".to_owned()])]);
+        let mut removing = HashSet::new();
+        let mut recently_removed = HashMap::new();
+        let mut home = Some(home_state(vec![speed_dial_shelf(&["a"], &[])]));
+        let mut home_stale = false;
+        let mut selection = Selection::default();
+
+        let out = apply_history_removed(HistoryRemovalArgs {
+            history: &mut history,
+            remove_tokens: &mut tokens,
+            removing: &mut removing,
+            recently_removed: &mut recently_removed,
+            home: &mut home,
+            home_stale: &mut home_stale,
+            selection: &mut selection,
+            current_epoch: 9,
+            video_id: "a".to_owned(),
+            epoch: 8,
+            error: Some("Account changed".to_owned()),
+            is_pinned: false,
+            now,
+        });
+
+        assert!(!out.removed);
+        assert!(out.toast.is_none());
+        assert_eq!(history.as_ref().unwrap().len(), 1);
+        assert!(!home_stale);
     }
 }

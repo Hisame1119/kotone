@@ -169,6 +169,7 @@ class LyricsSettingsState {
     this.showTransliteration = true,
     this.lowPowerMode = false,
     this.offsetMs = 0,
+    this.videoOffsetMs,
     this.globalOffsetMs = 0,
     this.activeTrackKey = '',
     this.targetLanguage = TranslationTargetLanguage.ja,
@@ -191,6 +192,10 @@ class LyricsSettingsState {
 
   /// 曲別のタイミング調整（ms、-10000〜+10000）。
   final int offsetMs;
+
+  /// Video-mode per-track timing offset (ms, -10000..+10000), or `null` when
+  /// not yet saved (falls back to [offsetMs]).
+  final int? videoOffsetMs;
 
   /// 全体のタイミング調整（ms、-5000〜+5000）。
   final int globalOffsetMs;
@@ -227,11 +232,25 @@ class LyricsSettingsState {
   /// 歌っている音節の浮き上がりと発光（発光は省電力モード中は出さない）。
   final bool textEffects;
 
+  /// Resolved per-track video timing offset (inherits [offsetMs] while unset).
+  int get resolvedVideoOffsetMs => videoOffsetMs ?? offsetMs;
+
+  /// Per-track timing offset for song (`video: false`) or video (`video: true`).
+  int trackOffsetMsFor({required bool video}) =>
+      video ? resolvedVideoOffsetMs : offsetMs;
+
   /// 全体オフセットと曲別オフセットを合算した実効オフセット（ms）。
   int get effectiveOffsetMs => (globalOffsetMs + offsetMs).clamp(
     minEffectiveOffsetMs,
     maxEffectiveOffsetMs,
   );
+
+  /// Combined global + per-track offset for song or video mode (clamped).
+  int effectiveOffsetMsFor({required bool video}) =>
+      (globalOffsetMs + trackOffsetMsFor(video: video)).clamp(
+        minEffectiveOffsetMs,
+        maxEffectiveOffsetMs,
+      );
 
   /// 描画に適用されるローマ字のみ表示フラグ。
   bool get effectiveRomanOnly => showTransliteration && romanOnly;
@@ -256,6 +275,7 @@ class LyricsSettingsState {
     bool? showTransliteration,
     bool? lowPowerMode,
     int? offsetMs,
+    Object? videoOffsetMs = _unset,
     int? globalOffsetMs,
     String? activeTrackKey,
     TranslationTargetLanguage? targetLanguage,
@@ -276,6 +296,9 @@ class LyricsSettingsState {
       showTransliteration: showTransliteration ?? this.showTransliteration,
       lowPowerMode: lowPowerMode ?? this.lowPowerMode,
       offsetMs: offsetMs ?? this.offsetMs,
+      videoOffsetMs: identical(videoOffsetMs, _unset)
+          ? this.videoOffsetMs
+          : videoOffsetMs as int?,
       globalOffsetMs: globalOffsetMs ?? this.globalOffsetMs,
       activeTrackKey: activeTrackKey ?? this.activeTrackKey,
       targetLanguage: targetLanguage ?? this.targetLanguage,
@@ -305,6 +328,7 @@ class LyricsSettingsState {
           showTransliteration == other.showTransliteration &&
           lowPowerMode == other.lowPowerMode &&
           offsetMs == other.offsetMs &&
+          videoOffsetMs == other.videoOffsetMs &&
           globalOffsetMs == other.globalOffsetMs &&
           activeTrackKey == other.activeTrackKey &&
           targetLanguage == other.targetLanguage &&
@@ -326,6 +350,7 @@ class LyricsSettingsState {
     showTransliteration,
     lowPowerMode,
     offsetMs,
+    videoOffsetMs,
     globalOffsetMs,
     activeTrackKey,
     targetLanguage,
@@ -363,6 +388,10 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
 
   bool _mutatedProviderPrefs = false;
   bool _mutatedDisplayPrefs = false;
+  int _trackOffsetLoadGen = 0;
+  bool _songOffsetEditedSinceLoad = false;
+  bool _videoOffsetEditedSinceLoad = false;
+  Future<void>? _pendingTrackOffsetLoad;
 
   @override
   LyricsSettingsState build() {
@@ -731,25 +760,60 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
 
   Future<void> loadOffsetForTrack(String trackKey) async {
     final normalized = trackKey.trim();
-    state = state.copyWith(activeTrackKey: normalized, offsetMs: 0);
+    final gen = ++_trackOffsetLoadGen;
+    _songOffsetEditedSinceLoad = false;
+    _videoOffsetEditedSinceLoad = false;
+    state = state.copyWith(
+      activeTrackKey: normalized,
+      offsetMs: 0,
+      videoOffsetMs: null,
+    );
     if (normalized.isEmpty) {
+      _pendingTrackOffsetLoad = null;
       return;
     }
     final store = ref.read(lyricsOffsetStoreProvider);
-    final saved = await store.loadOffsetMs(normalized);
-    if (ref.mounted && state.activeTrackKey == normalized) {
-      state = state.copyWith(offsetMs: saved);
-    }
+    final loadFuture = () async {
+      try {
+        final loaded = await store.loadOffsets(normalized);
+        if (ref.mounted &&
+            gen == _trackOffsetLoadGen &&
+            state.activeTrackKey == normalized) {
+          state = state.copyWith(
+            offsetMs: _songOffsetEditedSinceLoad
+                ? state.offsetMs
+                : loaded.songOffsetMs,
+            videoOffsetMs: _videoOffsetEditedSinceLoad
+                ? state.videoOffsetMs
+                : loaded.videoOffsetMs,
+          );
+        }
+      } finally {
+        if (gen == _trackOffsetLoadGen) {
+          _pendingTrackOffsetLoad = null;
+        }
+      }
+    }();
+    _pendingTrackOffsetLoad = loadFuture;
+    await loadFuture;
   }
 
-  Future<void> adjustOffsetMs(int deltaMs) =>
-      setOffsetMs(state.offsetMs + deltaMs);
+  Future<void> adjustOffsetMs(int deltaMs) async {
+    final gen = _trackOffsetLoadGen;
+    final pending = _pendingTrackOffsetLoad;
+    if (pending != null) {
+      await pending;
+      if (!ref.mounted || gen != _trackOffsetLoadGen) return;
+    }
+    await setOffsetMs(state.offsetMs + deltaMs);
+  }
 
   Future<void> setOffsetMs(int offsetMs) async {
     final clamped = offsetMs.clamp(
       LyricsSettingsState.minTrackOffsetMs,
       LyricsSettingsState.maxTrackOffsetMs,
     );
+    _songOffsetEditedSinceLoad = true;
     state = state.copyWith(offsetMs: clamped);
     if (state.activeTrackKey.isNotEmpty) {
       await ref
@@ -759,6 +823,32 @@ class LyricsSettingsNotifier extends Notifier<LyricsSettingsState> {
   }
 
   Future<void> resetOffsetMs() => setOffsetMs(0);
+
+  Future<void> adjustVideoOffsetMs(int deltaMs) async {
+    final gen = _trackOffsetLoadGen;
+    final pending = _pendingTrackOffsetLoad;
+    if (pending != null) {
+      await pending;
+      if (!ref.mounted || gen != _trackOffsetLoadGen) return;
+    }
+    await setVideoOffsetMs(state.resolvedVideoOffsetMs + deltaMs);
+  }
+
+  Future<void> setVideoOffsetMs(int offsetMs) async {
+    final clamped = offsetMs.clamp(
+      LyricsSettingsState.minTrackOffsetMs,
+      LyricsSettingsState.maxTrackOffsetMs,
+    );
+    _videoOffsetEditedSinceLoad = true;
+    state = state.copyWith(videoOffsetMs: clamped);
+    if (state.activeTrackKey.isNotEmpty) {
+      await ref
+          .read(lyricsOffsetStoreProvider)
+          .saveVideoOffsetMs(state.activeTrackKey, clamped);
+    }
+  }
+
+  Future<void> resetVideoOffsetMs() => setVideoOffsetMs(0);
 }
 
 final lyricsOffsetStoreProvider = Provider<LyricsOffsetStore>((ref) {

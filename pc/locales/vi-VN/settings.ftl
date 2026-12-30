@@ -163,7 +163,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Tốc độ và hiệu ứng
-settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở ytm-rs.
+settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Kotone.
 settings-speed = Tốc độ
 settings-keep-pitch = Giữ cao độ
 settings-keep-pitch-desc = Nhanh hơn hoặc chậm hơn mà không cao giọng hay trầm hơn. Tắt thì cao độ đổi theo tốc độ, như đĩa than.
@@ -332,9 +332,6 @@ settings-app-icon-named = Biểu tượng ứng dụng: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Cho phép plugin Stream Deck trên máy tính này điều khiển quá trình phát lại.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -378,7 +375,7 @@ settings-song-notifications-unavailable = Cần ứng dụng đã cài đặt: W
 settings-song-notifications = Thông báo bài hát
 settings-close-to-tray-restart-desc = Trên Wayland, cửa sổ chỉ có thể ẩn trong khay và quay lại sau khi khởi động lại. Cho đến lúc đó × giảm thiểu nó.
 settings-title-bar = Thanh tiêu đề
-settings-title-bar-desc = Ai vẽ thanh tiêu đề và các nút của cửa sổ. Tự động sử dụng ytm-rs trong đó máy tính để bàn không vẽ gì (GNOME trên Wayland).
+settings-title-bar-desc = Ai vẽ thanh tiêu đề và các nút của cửa sổ. Tự động sử dụng Kotone trong đó máy tính để bàn không vẽ gì (GNOME trên Wayland).
 settings-title-bar-restart-desc = Thanh tiêu đề thay đổi kể từ lần bắt đầu tiếp theo.
 settings-collapse-sidebar = Thu gọn thanh bên
 settings-collapse-sidebar-desc = Chỉ hiển thị các biểu tượng trong thanh bên, dành cho các cửa sổ hẹp. Nút menu ở trên cùng của nó cũng làm như vậy.
@@ -433,11 +430,11 @@ settings-proxy = Ủy nhiệm
 settings-proxy-use-system = Dùng cài đặt Windows
 settings-proxy-use-system-system = Dùng cài đặt hệ thống
 settings-proxy-off = Không proxy
-settings-proxy-desc = Gửi mọi thứ ytm-rs tìm nạp thông qua proxy: bài hát, lời bài hát, đăng nhập và Nghe cùng nhau.
+settings-proxy-desc = Gửi mọi thứ Kotone tìm nạp thông qua proxy: bài hát, lời bài hát, đăng nhập và Nghe cùng nhau.
 settings-proxy-windows-uses = Windows được đặt để sử dụng { $proxy }.
-settings-proxy-windows-none = Windows không được đặt để sử dụng proxy, vì vậy ytm-rs kết nối trực tiếp.
+settings-proxy-windows-none = Windows không được đặt để sử dụng proxy, vì vậy Kotone kết nối trực tiếp.
 settings-proxy-environment-sets = Bộ môi trường { $proxy }.
-settings-proxy-environment-none = Không có HTTPS_PROXY hoặc ALL_PROXY nào được đặt, vì vậy ytm-rs kết nối trực tiếp.
+settings-proxy-environment-none = Không có HTTPS_PROXY hoặc ALL_PROXY nào được đặt, vì vậy Kotone kết nối trực tiếp.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy hệ thống
 settings-proxy-address = Địa chỉ proxy
@@ -512,7 +509,7 @@ settings-updates-dev-build = Các bản cập nhật chỉ hoạt động trong 
 settings-checking-for-updates = Đang kiểm tra cập nhật…
 settings-up-to-date = Bạn đang sử dụng phiên bản mới nhất ({ $version }).
 settings-update-downloading = Đang tải xuống { $version }… { $percent }%
-settings-update-ready = Phiên bản { $version } đã sẵn sàng. Nó cài đặt khi bạn đóng ytm-rs.
+settings-update-ready = Phiên bản { $version } đã sẵn sàng. Nó cài đặt khi bạn đóng Kotone.
 settings-update-available = Phiên bản { $version } đã ra mắt. { $step }
 settings-update-failed = Không thể kiểm tra các bản cập nhật: { $error }
 settings-update-rate-limited = GitHub đang giới hạn việc kiểm tra bản cập nhật từ mạng của bạn. Hãy thử lại sau { $minutes } phút.
@@ -528,7 +525,7 @@ settings-restart-to-update = Khởi động lại để cập nhật
 settings-download = Tải xuống
 settings-check-now = Kiểm tra ngay
 settings-another-copy = Một bản khác
-settings-another-copy-desc = ytm-rs cũng được cài đặt từ { $kind }. Để xóa bản sao đó, hãy chạy { $cmd }
+settings-another-copy-desc = Kotone cũng được cài đặt từ { $kind }. Để xóa bản sao đó, hãy chạy { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = gói .deb
 settings-another-copy-arch = gói Arch
@@ -543,7 +540,7 @@ settings-copy = Sao chép
 settings-copy-version-tip = Nhấp đúp để sao chép phiên bản
 settings-version-copied = Đã sao chép phiên bản
 settings-log-files = Tệp nhật ký
-settings-log-files-desc = ytm-rs.log của lần chạy này và ytm-rs.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
+settings-log-files-desc = kotone.log của lần chạy này và kotone.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou và Better Lyrics TTML
 settings-about-themes-credit = Giao diện của Kotone dựa trên chủ đề Dynamic Background từ kho chủ đề Better Lyrics (của chengggit)
 settings-background = Bối cảnh

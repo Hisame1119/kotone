@@ -37,6 +37,7 @@ ui-add-queue = เพิ่มในคิว
 ui-remove-queue = ลบออกจากคิว
 ui-add-playlist = เพิ่มไปยังเพลย์ลิสต์
 ui-remove-playlist = ลบออกจากเพลย์ลิสต์
+ui-remove-history = ลบออกจากประวัติ
 ui-save-library = บันทึกลงในห้องสมุด
 ui-remove-library = ลบออกจากไลบรารี
 ui-like = ชอบ
