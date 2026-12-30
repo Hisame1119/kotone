@@ -146,7 +146,10 @@ class _YtmTrackTileState extends ConsumerState<YtmTrackTile> {
     final artwork = YtmArtwork(
       artworkUrl: offlineArtUrl ?? track.artworkUrl,
       size: 52,
-      fallbackIcon: track.isCollection
+      borderRadius: BorderRadius.circular(track.isArtist ? 26 : 8),
+      fallbackIcon: track.isArtist
+          ? Icons.person_rounded
+          : track.isCollection
           ? Icons.album_rounded
           : Icons.music_note_rounded,
     );
