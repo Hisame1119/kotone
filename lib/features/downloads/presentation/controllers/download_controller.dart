@@ -57,6 +57,16 @@ Duration downloadAudioNoProgressDeadlineDuration = const Duration(seconds: 20);
 @visibleForTesting
 Duration downloadAudioOverallDeadlineDuration = const Duration(minutes: 15);
 
+/// Window over which the average speed of an audio transfer is measured
+/// (replaceable in tests).
+@visibleForTesting
+Duration downloadSlowWindowDuration = const Duration(seconds: 60);
+
+/// A transfer averaging less than this over [downloadSlowWindowDuration] is
+/// very slow and gives up the slot while other songs can start (#310).
+@visibleForTesting
+int downloadSlowBytesPerSecond = 16 * 1024;
+
 /// 保存局面がこの時間を超えたら診断ログへ残す（失敗にはしない。
 /// テストで短縮可能）。
 @visibleForTesting
@@ -87,6 +97,10 @@ DateTime Function() downloadRetryClock = DateTime.now;
 /// 歌詞は音声とは別のダウンロード枠で並行に取得する。
 class DownloadController extends Notifier<DownloadsState> {
   static const int _maxConcurrent = 1;
+
+  /// Slow interruptions in a row after which the whole connection counts as
+  /// slow and transfers run to the end.
+  static const int _maxSlowStreak = 3;
   static const String _pendingQueuePrefKey = 'download_pending_queue_v1';
   static const String _pendingLyricsQueuePrefKey =
       'download_pending_lyrics_queue_v1';
@@ -207,6 +221,10 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 手動の待機・実行中に後回しにしたコレクション画像取得のまとまり ID。
   /// 手動キューが空になった時点で再開する（画像を失わない）。
   final Set<String> _deferredCollectionImageIds = {};
+
+  /// Transfers interrupted for being slow since the last one that finished at
+  /// or above [downloadSlowBytesPerSecond]. Kept in memory only.
+  int _slowStreak = 0;
 
   /// 削除実行中の曲 ID。削除中に再投入された曲は削除完了まで起動せず、
   /// 削除の後始末で新しい予約・タスクを消さない。
@@ -2021,6 +2039,15 @@ class DownloadController extends Notifier<DownloadsState> {
           },
         );
         _schedulePersistPendingQueue();
+      } else if (existing.isRetryWaiting) {
+        // Asking again for a song waiting after a slow transfer starts it now.
+        state = state.copyWith(
+          activeTasks: {
+            ...state.activeTasks,
+            id: existing.copyWith(clearRetryAt: true, retryCount: 0),
+          },
+        );
+        _schedulePersistPendingQueue();
       }
       _interruptSmartForSingleManual(id);
       return;
@@ -2768,11 +2795,11 @@ class DownloadController extends Notifier<DownloadsState> {
   /// 失敗したものは飛ばし、次の保存・更新でまた取る。取り終えた時点で記録が
   /// 消えた・作業の番号が変わった（サムネイルはどこからも使われていない）
   /// ときは保存しない。
-  /// 手動（単曲・まとまり）が待機・実行中かどうか。再試行待ちの
-  /// スマートは含めない。
+  /// 手動（単曲・まとまり）が待機・実行中かどうか。再試行待ちは含めない。
   bool get _hasManualDownloadActive => state.activeTasks.values.any(
     (task) =>
         task.priority.isManual &&
+        !task.isRetryWaiting &&
         (task.status == DownloadTaskStatus.queued ||
             task.status == DownloadTaskStatus.downloading),
   );
@@ -2967,6 +2994,40 @@ class DownloadController extends Notifier<DownloadsState> {
     return a.sequence < b.sequence;
   }
 
+  /// Whether the queued song [id] could start at [now] if the slot were free.
+  /// Only answers; removing stale entries stays in [_pumpQueue].
+  bool _canStartNow(String id, DateTime now) {
+    final task = state.activeTasks[id];
+    if (task == null ||
+        task.status != DownloadTaskStatus.queued ||
+        state.isDownloaded(id) ||
+        _deletingIds.contains(id)) {
+      return false;
+    }
+    // キャンセル直後の旧タスクが終了するまでは同一 ID の新タスクを起動しない
+    if (_runningIds.contains(id)) return false;
+    // Do not start smart downloads while held for Wi-Fi / offline / check.
+    if (task.priority == DownloadPriority.smart &&
+        state.smartHold != SmartDownloadHoldReason.none) {
+      return false;
+    }
+    // 再試行待ちは再開時刻を過ぎたものだけを起動対象にする
+    final retryAt = task.retryAt;
+    return retryAt == null || !retryAt.isAfter(now);
+  }
+
+  /// Whether a very slow transfer of [id] should give up the slot: another
+  /// song can start right away and the connection itself is not slow.
+  bool _shouldYieldSlowTransfer(String id) {
+    if (_slowStreak >= _maxSlowStreak || _interruptingIds.contains(id)) {
+      return false;
+    }
+    final now = downloadRetryClock();
+    return _pendingQueue.any(
+      (t) => t.videoId != id && _canStartNow(t.videoId, now),
+    );
+  }
+
   void _pumpQueue() {
     // One reading for both the skip decision and the wake-up timer, so that a
     // retry cannot become due in between and miss both.
@@ -2993,20 +3054,7 @@ class DownloadController extends Notifier<DownloadsState> {
           i--;
           continue;
         }
-        // キャンセル直後の旧タスクが終了するまでは同一 ID の新タスクを起動しない
-        if (_runningIds.contains(candidateId)) {
-          continue;
-        }
-        // Do not start smart downloads while held for Wi-Fi / offline / check.
-        if (task.priority == DownloadPriority.smart &&
-            state.smartHold != SmartDownloadHoldReason.none) {
-          continue;
-        }
-        // 再試行待ちは再開時刻を過ぎたものだけを起動対象にする
-        final retryAt = task.retryAt;
-        if (retryAt != null && retryAt.isAfter(now)) {
-          continue;
-        }
+        if (!_canStartNow(candidateId, now)) continue;
         // 実効順序: 単曲手動 ＞ まとまり手動 ＞ スマート、同優先度内は
         // 投入順。再試行待ち同士は再開時刻の順にする。
         if (launchTask == null ||
@@ -3275,15 +3323,22 @@ class DownloadController extends Notifier<DownloadsState> {
   /// （失敗は永続化せず再起動で消える。スマート更新で再候補になれば
   /// 回数を戻して再投入され、手動投入では即時対象になる）。
   /// 手動失敗は自動再試行せず、従来どおり表示する。
+  /// [slowTransfer] (gave up the slot for being very slow) is the exception:
+  /// manual songs then get the same automatic retries.
   /// 期限切れもここを通り、枠は実行終了で解放されて次が起動する。
   /// 割り込みによる停止は失敗に数えないため、ここには来ない。
   /// While smart downloads are off, a failed smart track is not retried.
-  void _handleDownloadFailure(String id, AppMessage errorMessage) {
+  void _handleDownloadFailure(
+    String id,
+    AppMessage errorMessage, {
+    bool slowTransfer = false,
+  }) {
     _discardLyricsForFailedAudio(id);
     final task = state.activeTasks[id];
     if (task != null &&
-        !_isSmartOff &&
-        task.priority == DownloadPriority.smart &&
+        (task.priority == DownloadPriority.smart
+            ? !_isSmartOff
+            : slowTransfer) &&
         task.retryCount < downloadSmartRetryDelays.length) {
       final delay = downloadSmartRetryDelays[task.retryCount];
       state = state.copyWith(
@@ -3325,6 +3380,7 @@ class DownloadController extends Notifier<DownloadsState> {
     String id,
     AppMessage failureMessage, {
     required bool hasHttpResponse,
+    bool slowTransfer = false,
   }) async {
     final initialTask = state.activeTasks[id];
     if (_interruptingIds.contains(id) ||
@@ -3333,7 +3389,9 @@ class DownloadController extends Notifier<DownloadsState> {
       return;
     }
 
-    if (!hasHttpResponse &&
+    // A slow transfer was still receiving data, so the device is online.
+    if (!slowTransfer &&
+        !hasHttpResponse &&
         !_isSmartOff &&
         initialTask.priority == DownloadPriority.smart) {
       final platformOffline =
@@ -3371,7 +3429,7 @@ class DownloadController extends Notifier<DownloadsState> {
       }
     }
 
-    _handleDownloadFailure(id, failureMessage);
+    _handleDownloadFailure(id, failureMessage, slowTransfer: slowTransfer);
   }
 
   /// Returns a smart download to the queue after an offline failure without
@@ -3407,6 +3465,11 @@ class DownloadController extends Notifier<DownloadsState> {
     _syncInternetProbeTimer();
   }
 
+  /// Whether [bytes] received in [elapsed] reach [downloadSlowBytesPerSecond].
+  bool _isFastEnough(int bytes, Duration elapsed) =>
+      bytes * Duration.microsecondsPerSecond >=
+      downloadSlowBytesPerSecond * elapsed.inMicroseconds;
+
   Future<void> _runSingleDownload(YtmTrack track) async {
     final id = track.videoId;
     _sawOfflineDuringRun.remove(id);
@@ -3424,7 +3487,8 @@ class DownloadController extends Notifier<DownloadsState> {
     _artworkTokens[id] = artworkToken;
     final artworkStartedAt = DateTime.now();
     Timer? artworkDeadlineTimer;
-    // 局面期限。解決 30 秒・音声受信の無進捗 20 秒・受信全体 15 分。
+    // 局面期限。解決 30 秒・音声受信の無進捗 20 秒・受信全体 15 分・
+    // とても遅い受信（他に始められる曲がある時だけ）。
     // 期限切れは失敗として枠を解放する。保存局面には失敗期限を付けず、
     // 60 秒超で診断ログだけ残して完了まで枠を解放しない。
     String? deadlineReason;
@@ -3432,6 +3496,7 @@ class DownloadController extends Notifier<DownloadsState> {
     Timer? resolveDeadlineTimer;
     Timer? noProgressTimer;
     Timer? overallDeadlineTimer;
+    Timer? slowCheckTimer;
     Timer? saveSlowTimer;
     void expireDeadline(String reason) {
       if (deadlineReason != null) return;
@@ -3551,6 +3616,28 @@ class DownloadController extends Notifier<DownloadsState> {
         downloadAudioOverallDeadlineDuration,
         () => expireDeadline('overall'),
       );
+      // Average speed over the last window, sampled by a timer so that the
+      // receive callback stays cheap.
+      final speedSamples = [(elapsed: Duration.zero, bytes: 0)];
+      slowCheckTimer = Timer.periodic(downloadSlowWindowDuration ~/ 6, (_) {
+        if (deadlineReason != null || audioToken.isCancelled || !ref.mounted) {
+          return;
+        }
+        final elapsed = fetchStopwatch.elapsed;
+        speedSamples.add((elapsed: elapsed, bytes: lastReceivedBytes));
+        while (elapsed - speedSamples[1].elapsed >=
+            downloadSlowWindowDuration) {
+          speedSamples.removeAt(0);
+        }
+        final span = elapsed - speedSamples.first.elapsed;
+        if (span < downloadSlowWindowDuration ||
+            _isFastEnough(lastReceivedBytes - speedSamples.first.bytes, span) ||
+            !_shouldYieldSlowTransfer(id)) {
+          return;
+        }
+        _slowStreak++;
+        expireDeadline('slow');
+      });
       final audioResp = await raceDeadline(
         _fetchBytes(
           target.url,
@@ -3576,11 +3663,16 @@ class DownloadController extends Notifier<DownloadsState> {
       );
       noProgressTimer?.cancel();
       overallDeadlineTimer.cancel();
+      slowCheckTimer.cancel();
+      fetchStopwatch.stop();
       if (audioToken.isCancelled || !ref.mounted) return;
       if (audioResp.bytes.isEmpty) {
         throw const AppMessageException(
           AppMessage(AppMessageKind.downloadAudioDataEmpty),
         );
+      }
+      if (_isFastEnough(audioResp.bytes.length, fetchStopwatch.elapsed)) {
+        _slowStreak = 0;
       }
       // ここから先（ジャケット待ち・保存中）は割り込まない
       _updateTask(id, progress: 0.92, audioReceived: true);
@@ -3718,7 +3810,10 @@ class DownloadController extends Notifier<DownloadsState> {
           (e.type == DioExceptionType.cancel || audioToken.isCancelled)) {
         return;
       }
-      final dioFailure = e.response?.statusCode == 429
+      final slowTransfer = deadlineReason == 'slow';
+      final dioFailure = slowTransfer
+          ? const AppMessage(AppMessageKind.communicationError)
+          : e.response?.statusCode == 429
           ? const AppMessage(AppMessageKind.rateLimited)
           : (deadlineReason != null ||
                 e.type == DioExceptionType.connectionTimeout ||
@@ -3731,6 +3826,7 @@ class DownloadController extends Notifier<DownloadsState> {
         id,
         dioFailure,
         hasHttpResponse: e.response?.statusCode != null,
+        slowTransfer: slowTransfer,
       );
     } catch (e) {
       if (deadlineReason == null && audioToken.isCancelled) return;
@@ -3740,12 +3836,14 @@ class DownloadController extends Notifier<DownloadsState> {
             ? e.message
             : const AppMessage(AppMessageKind.communicationError),
         hasHttpResponse: false,
+        slowTransfer: deadlineReason == 'slow',
       );
     } finally {
       artworkDeadlineTimer?.cancel();
       resolveDeadlineTimer?.cancel();
       noProgressTimer?.cancel();
       overallDeadlineTimer?.cancel();
+      slowCheckTimer?.cancel();
       saveSlowTimer?.cancel();
       if (!artworkToken.isCancelled) {
         artworkToken.cancel('finished');
