@@ -318,7 +318,14 @@ YtmWebLinkParseResult _parseBrowseTarget(String id) {
 /// Parses the browser's path and query (ignoring host and `#` fragment) into a
 /// web link target.
 YtmWebLinkParseResult parseYtmWebLink(Uri uri) {
-  final rawSegments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  final List<String> rawSegments;
+  try {
+    rawSegments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  } on FormatException {
+    return const YtmWebLinkUnsupported();
+  } on ArgumentError {
+    return const YtmWebLinkUnsupported();
+  }
   if (_isAppInternalPath(rawSegments)) {
     return const YtmWebLinkNone();
   }
@@ -351,7 +358,14 @@ YtmWebLinkParseResult parseYtmWebLink(Uri uri) {
     );
   }
 
-  final query = uri.queryParameters;
+  final Map<String, String> query;
+  try {
+    query = uri.queryParameters;
+  } on FormatException {
+    return const YtmWebLinkUnsupported();
+  } on ArgumentError {
+    return const YtmWebLinkUnsupported();
+  }
 
   if (first == 'watch' && rawSegments.length == 1) {
     final videoId = query['v'];

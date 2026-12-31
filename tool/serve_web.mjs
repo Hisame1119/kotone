@@ -150,9 +150,7 @@ export function isSpaHandlePath(pathname) {
     return false;
   }
   if (decoded.includes('\0')) return false;
-  const trimmed = decoded.endsWith('/') ? decoded.slice(0, -1) : decoded;
-  if (!trimmed.startsWith('/@')) return false;
-  const segments = trimmed.slice(1).split('/');
+  const segments = decoded.split('/').filter(Boolean);
   if (segments.length < 1 || segments.length > 2) return false;
   const [handle, sub] = segments;
   if (

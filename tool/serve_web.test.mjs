@@ -618,6 +618,7 @@ test('isSpaHandlePath and SPA fallback serve index.html for dotted handles while
   assert.equal(isSpaHandlePath('/@t.m.revolution'), true);
   assert.equal(isSpaHandlePath('/@a.b.c/'), true);
   assert.equal(isSpaHandlePath('/@t.m.revolution/videos'), true);
+  assert.equal(isSpaHandlePath('/@t.m.revolution//videos'), true);
   assert.equal(isSpaHandlePath('/@%E3%81%82.%E3%81%84'), true);
   assert.equal(isSpaHandlePath('/@'), false);
   assert.equal(isSpaHandlePath('/@foo/bar.js'), false);

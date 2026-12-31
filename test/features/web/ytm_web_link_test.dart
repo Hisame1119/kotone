@@ -575,6 +575,9 @@ void main() {
         'https://music.hisameria.com/@',
         'https://music.hisameria.com/@foo/bar.js',
         'https://music.hisameria.com/@foo/videos/extra',
+        'https://music.hisameria.com/watch?v=%FF',
+        'https://music.hisameria.com/playlist?list=%E3%81',
+        'https://music.hisameria.com/@%FF',
       ]) {
         expect(
           parseYtmWebLink(Uri.parse(raw)),
@@ -1034,6 +1037,55 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
 
         expect(env.router.routeInformationProvider.value.uri.path, '/search');
+        expect(find.byType(YtmArtistScreen), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'malformed percent-encoding opens Home cleanly without throwing',
+      (tester) async {
+        final env = await _pumpWebApp(
+          tester,
+          initialUri: Uri.parse('https://music.hisameria.com/watch?v=%FF'),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(env.router.routeInformationProvider.value.uri.path, '/home');
+        expect(env.bridge.replacedHashes, ['/home']);
+      },
+    );
+
+    testWidgets(
+      'superseded guard discards late resolveUrl response when user pushes a sub-route',
+      (tester) async {
+        final completer = Completer<YtmResolvedBrowseTarget?>();
+        final api = _FakeLinkYtmApi()..onResolveUrl = (_) => completer.future;
+
+        final env = await _pumpWebApp(
+          tester,
+          initialUri: Uri.parse('https://music.hisameria.com/@t.m.revolution'),
+          api: api,
+        );
+
+        // User pushes a collection page while resolve_url is still in flight.
+        unawaited(
+          env.router.push(
+            '/browse',
+            extra: const YtmCollectionRouteArgs(
+              title: 'My Album',
+              browseId: 'MPREb_user',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(YtmCollectionScreen), findsOneWidget);
+
+        completer.complete(
+          const YtmResolvedBrowseTarget(browseId: 'UCBNOzZyvrP265DFInTvnLYw'),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.byType(YtmCollectionScreen), findsOneWidget);
         expect(find.byType(YtmArtistScreen), findsNothing);
       },
     );

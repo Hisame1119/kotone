@@ -171,7 +171,9 @@ class _WebLinkLaunchHostState extends ConsumerState<WebLinkLaunchHost> {
   }
 
   ({
-    String routePath,
+    String routeUri,
+    int matchCount,
+    String lastLocation,
     String? trackId,
     bool isPlaying,
     String? stationId,
@@ -179,10 +181,13 @@ class _WebLinkLaunchHostState extends ConsumerState<WebLinkLaunchHost> {
   })
   _captureUserSnapshot() {
     final router = ref.read(appRouterProvider);
+    final config = router.routerDelegate.currentConfiguration;
     final player = ref.read(playerControllerProvider);
     final station = ref.read(stationControllerProvider);
     return (
-      routePath: router.routeInformationProvider.value.uri.path,
+      routeUri: config.uri.toString(),
+      matchCount: config.matches.length,
+      lastLocation: config.matches.isEmpty ? '' : config.last.matchedLocation,
       trackId: player.currentTrack?.videoId,
       isPlaying: player.isPlaying,
       stationId: station.loadedVideoId,
@@ -192,7 +197,9 @@ class _WebLinkLaunchHostState extends ConsumerState<WebLinkLaunchHost> {
 
   bool _isSuperseded(
     ({
-      String routePath,
+      String routeUri,
+      int matchCount,
+      String lastLocation,
       String? trackId,
       bool isPlaying,
       String? stationId,
@@ -202,7 +209,13 @@ class _WebLinkLaunchHostState extends ConsumerState<WebLinkLaunchHost> {
   ) {
     if (!mounted) return true;
     final router = ref.read(appRouterProvider);
-    if (router.routeInformationProvider.value.uri.path != snapshot.routePath) {
+    final config = router.routerDelegate.currentConfiguration;
+    final currentLast = config.matches.isEmpty
+        ? ''
+        : config.last.matchedLocation;
+    if (config.uri.toString() != snapshot.routeUri ||
+        config.matches.length != snapshot.matchCount ||
+        currentLast != snapshot.lastLocation) {
       return true;
     }
     final player = ref.read(playerControllerProvider);
