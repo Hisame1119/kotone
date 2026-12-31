@@ -55,7 +55,10 @@ class _SearchCategoryItem {
 
 /// 検索タブ画面（検索欄直結・アイコンフィルタ・履歴・Apple風2列カラーカテゴリ・発見棚）。
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.onRegisterBackHandler});
+
+  /// Registers this tab's back handler with [AppShell] (non-TV only).
+  final void Function(bool Function()? handler)? onRegisterBackHandler;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -144,8 +147,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void initState() {
     super.initState();
     _searchFocusNode.addListener(_onSearchFocusChanged);
+    widget.onRegisterBackHandler?.call(_handleBack);
     _scheduleConsumePendingFocus();
     _scheduleConsumeRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onRegisterBackHandler != widget.onRegisterBackHandler) {
+      oldWidget.onRegisterBackHandler?.call(null);
+      widget.onRegisterBackHandler?.call(_handleBack);
+    }
+  }
+
+  bool _handleBack() {
+    if (!mounted) return false;
+    final showBack =
+        _isSearchFocused || _hasSearched || _queryController.text.isNotEmpty;
+    if (!showBack) return false;
+    _exitSearch();
+    return true;
   }
 
   /// Runs a search requested by another screen, such as a hashtag tap.
@@ -228,6 +250,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   void dispose() {
+    widget.onRegisterBackHandler?.call(null);
     _searchCancelToken?.cancel('disposed');
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();

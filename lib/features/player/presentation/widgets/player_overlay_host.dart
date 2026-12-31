@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -106,6 +107,50 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
 
   /// Whether the station mini-player is mid-way through a swipe-dismiss exit animation.
   bool _stationExiting = false;
+
+  /// Latest `canHandlePop` reported by the nested `ShellRoute` navigator.
+  /// Included in the root-side [PopScope] so root-navigator transitions (player
+  /// collapse or root modal dismissal) do not clobber
+  /// `SystemNavigator.setFrameworkHandlesBack(true)` on non-home tabs or
+  /// sub-routes.
+  bool _shellCanHandlePop = false;
+  bool _backHandledInMicrotask = false;
+
+  bool _onShellNavigationNotification(NavigationNotification notification) {
+    final next = notification.canHandlePop;
+    if (_shellCanHandlePop != next) {
+      _shellCanHandlePop = next;
+      if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      } else if (mounted) {
+        setState(() {});
+      }
+    }
+    return false;
+  }
+
+  bool _consumePhonePlayerBack(PlayerOverlayController overlay) {
+    if (_backHandledInMicrotask) return true;
+    _backHandledInMicrotask = true;
+    scheduleMicrotask(() => _backHandledInMicrotask = false);
+    if (overlay.closeDrawerIfOpen()) return true;
+    overlay.collapse();
+    return true;
+  }
+
+  Future<bool> _handlePhonePlayerBack() async {
+    if (!mounted || ref.read(isTvModeProvider)) return false;
+    final currentTrack = ref.read(playerControllerProvider).currentTrack;
+    final overlay = ref.read(playerOverlayControllerProvider);
+    if (currentTrack == null || !overlay.isOpenForBack) return false;
+    if (Navigator.maybeOf(context, rootNavigator: true)?.canPop() ?? false) {
+      return false;
+    }
+    return _consumePhonePlayerBack(overlay);
+  }
 
   void _setStationExiting(bool exiting) {
     if (!mounted || _stationExiting == exiting) return;
@@ -272,7 +317,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
         if (mounted &&
             ref.read(playerControllerProvider).currentTrack == null &&
             _expandController.value > 0) {
-          _expandController.value = 0.0;
+          _overlayController.resetCollapsed();
         }
       });
     }
@@ -462,9 +507,12 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                           }
                           return false;
                         },
-                        child: _StationRouteActiveScope(
-                          onStationPage: onStationPage,
-                          child: child!,
+                        child: NotificationListener<NavigationNotification>(
+                          onNotification: _onShellNavigationNotification,
+                          child: _StationRouteActiveScope(
+                            onStationPage: onStationPage,
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),
@@ -505,14 +553,13 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               );
             }
 
-            return PopScope(
-              canPop: isTvMode || currentTrack == null || !overlay.isExpanded,
+            final playerBlocksPop =
+                !isTvMode && currentTrack != null && overlay.isOpenForBack;
+            Widget hostContent = PopScope(
+              canPop: isTvMode || !(playerBlocksPop || _shellCanHandlePop),
               onPopInvokedWithResult: (didPop, _) {
-                if (!isTvMode &&
-                    !didPop &&
-                    currentTrack != null &&
-                    overlay.isExpanded) {
-                  overlay.collapse();
+                if (!didPop && playerBlocksPop) {
+                  _consumePhonePlayerBack(overlay);
                 }
               },
               child: Stack(
@@ -731,6 +778,14 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                 ],
               ),
             );
+            if (!isTvMode &&
+                Router.maybeOf(context)?.backButtonDispatcher != null) {
+              hostContent = BackButtonListener(
+                onBackButtonPressed: _handlePhonePlayerBack,
+                child: hostContent,
+              );
+            }
+            return hostContent;
           },
           child: widget.child,
         );

@@ -107,10 +107,17 @@ enum _StationPortraitLayout { vertical, expandedChat, expandedDescription }
 /// sheet that slides away to the view it was opened from, and vertical swipe
 /// station paging that wraps around in every mode.
 class StationScreen extends ConsumerStatefulWidget {
-  const StationScreen({super.key, this.isPageVisible = true});
+  const StationScreen({
+    super.key,
+    this.isPageVisible = true,
+    this.onRegisterBackHandler,
+  });
 
   /// Whether this tab is currently visible in [AppShell]'s keep-alive pager.
   final bool isPageVisible;
+
+  /// Registers this tab's back handler with [AppShell] (non-TV only).
+  final void Function(bool Function()? handler)? onRegisterBackHandler;
 
   /// Dark backdrop matching the full-screen song player.
   static const Color backgroundColor = Color(0xFF07070B);
@@ -147,6 +154,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   bool _appResumed = true;
   bool _isWideViewport = false;
+  bool _handledBackInMicrotask = false;
   _StationPortraitLayout _layout = _StationPortraitLayout.vertical;
 
   /// View the live chat was opened from, where swiping it away returns to.
@@ -205,6 +213,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
       stationDescriptionControllerProvider.notifier,
     );
     _tvBackCoordinator = ref.read(tvBackCoordinatorProvider);
+    widget.onRegisterBackHandler?.call(_handleBack);
     if (ref.read(isTvModeProvider)) {
       _tvBackCoordinator.registerStationCommentSheet(
         isOpen: () => _isExpanded,
@@ -269,6 +278,10 @@ class _StationScreenState extends ConsumerState<StationScreen>
   @override
   void didUpdateWidget(covariant StationScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.onRegisterBackHandler != widget.onRegisterBackHandler) {
+      oldWidget.onRegisterBackHandler?.call(null);
+      widget.onRegisterBackHandler?.call(_handleBack);
+    }
     if (oldWidget.isPageVisible != widget.isPageVisible) {
       _scheduleVisibilitySync();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -313,8 +326,21 @@ class _StationScreenState extends ConsumerState<StationScreen>
     }
   }
 
+  bool _handleBack() {
+    if (!mounted || ref.read(isTvModeProvider) || !widget.isPageVisible) {
+      return false;
+    }
+    if (_handledBackInMicrotask) return true;
+    if (!_isExpanded) return false;
+    _handledBackInMicrotask = true;
+    scheduleMicrotask(() => _handledBackInMicrotask = false);
+    _exitExpandedToVertical();
+    return true;
+  }
+
   @override
   void dispose() {
+    widget.onRegisterBackHandler?.call(null);
     _likeFeedbackTimer?.cancel();
     _tvBackCoordinator.unregisterStationCommentSheet(_exitExpandedToVertical);
     _prevStationFocusNode.dispose();
@@ -836,11 +862,12 @@ class _StationScreenState extends ConsumerState<StationScreen>
     );
     final l10n = context.l10n;
 
+    final handlesBack = !isTvMode && widget.isPageVisible && _isExpanded;
     return PopScope(
-      canPop: isTvMode || !_isExpanded,
+      canPop: !handlesBack,
       onPopInvokedWithResult: (didPop, _) {
-        if (!isTvMode && !didPop && _isExpanded) {
-          _exitExpandedToVertical();
+        if (!didPop && handlesBack) {
+          _handleBack();
         }
       },
       child: Scaffold(

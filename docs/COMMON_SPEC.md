@@ -37,6 +37,7 @@
 - メインプレイヤーのタイトル行にある高評価（ハート）ボタンは `_buildMainPlayerLikeButton`（`full_screen_player_screen.dart`）に分離し、タップ領域 `44×44` の下部に件数用の領域を常時確保（全体 `44×54`、件数の有無で行の高さ・中央揃えを変えない、表示は `formatCompactLikeCount` の `K`/`M`/`B`/`T` 固定・0 は非表示、読み上げは `playerLikeCount`）。`QueueMiniBar`（`_buildLikeButton`）および `MiniPlayer` には件数を出さない。
 - スクロールでタブバーを折りたたむのは仕様（`lib/app/nav_bar_scroll_tracker.dart` の `NavBarScrollTracker`）。折りたたみ中は元のタブ位置にミニプレイヤーが広がる。
 - リスト末尾の余白は `PlayerArtworkLayout.floatingBottomInset(isMainTabRoute:, miniPlayerCount:)`＋`MediaQuery.paddingOf(context).bottom`（`player_overlay_provider.dart`）。段数は `miniPlayerCountProvider`（0・1・2）を渡す。ステーション再生中に曲もあると 2 段で、余白・メッセージの位置・下部のぼかし帯（`appBottomChromeHeight`）が 66pt 増える（#252）。スクロール途中に行がミニプレイヤー・タブの下へ潜るのは仕様。
+- Android（非 TV）の戻る操作（#309）: 優先順は「ルートモーダル／設定シート・ダイアログ → プレイヤーのシート（歌詞・キュー・おすすめ）→ 全画面プレイヤー格納 → サブ画面／シェルモーダル → タブ内状態（検索結果・入力中→検索スタートページ、ステーション 16:9 展開→縦表示）→ ホーム（`/home`）→ アプリ終了」。`PlayerOverlayController` は目標状態（`_OverlayTarget`）で `isOpenForBack` を判定し（`animateTo(0.0)` の `AnimationStatus.forward` に依存しない）、展開前半は即格納・格納途中の 2 回目は裏のサブ画面・タブへ通す。`PlayerOverlayHost` は `Router` あり非 TV 時のみ `BackButtonListener` でサブ画面上の全画面プレイヤーを裏のサブ画面より優先し（ルートモーダルは `rootNavigator.canPop()` で常に最優先）、内側 `shellNavigator` の `NavigationNotification.canHandlePop` を `_shellCanHandlePop` へ引き継いでルート側 `PopScope.canPop` に含めることで、非ホームタブ／サブ画面上でプレイヤー格納後やルートモーダル終了後も `SystemNavigator.setFrameworkHandlesBack(true)` を維持する。`AppShell`（非 TV）はホーム以外で `PopScope(canPop: false)` を持ち、配下タブ固有の戻る処理は `onRegisterBackHandler` で登録する（`StationScreen` の既存 `PopScope` は `widget.isPageVisible` とマイクロタスクガードで調停する）。TV モード（`TvBackCoordinator`）と iOS の戻る挙動は変えない。
 
 ### 1.2 アクセシビリティ
 
@@ -291,6 +292,7 @@
 | 設定ヘッダーのボタン寸法 | `SheetHeaderBar._edgeInset`、`settings_account_integration_test.dart` で位置を比べる `expect` の値 |
 | 文字リンクの上に当たり判定を重ねる | テストは `tapOnText` で文字を押せなくなる。当たり判定（`Semantics(link)`）を押す形にする（例: `_tapArtistAlbumLink`） |
 | 新しい下位画面（`ShellRoute` 内のルート） | `player_overlay_host.dart` の `showsSubRouteNav`（折りたたみ式の下部タブバーを出す画面の一覧） |
+| `AppShell`（非 TV）配下のタブ内戻る状態 | `app_shell.dart` の `_handleNonTvBack` と対象タブの `onRegisterBackHandler`（`_KeepAliveTab` の非表示タブが誤発火しないよう `targetTabIndex` / `isPageVisible` で調停する） |
 | `YtmTrack`／`YtmShelf` の項目 | `fromJson`・`toJson`・`copyWith`・`==`・`hashCode`、棚は `withItems`、旧データの読み込みテスト |
 | 新しい文言 | 18 ロケールの ARB、`glossary.md`（定訳）、必要なら `arb_consistency_test.dart` の許可リスト |
 | 新しいロケール | ARB、`AppLocaleOption`、`Info.plist` の `CFBundleLocalizations`、`glossary.md` の言語節、狭幅・RTL の一式テスト |
