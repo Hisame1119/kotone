@@ -22,7 +22,9 @@ permissions:
 
 env:
   # Windows is nightly only for now, so it keeps its own display version
-  # instead of following the mobile version. Update it by hand.
+  # instead of following the mobile version. Update it by hand, together with
+  # pc/Cargo.toml and pc/installer/kotone.iss; CI fails when they differ, so
+  # the exe's file version cannot drift from the version the app shows.
   WINDOWS_VERSION: '0.2.1'
 
 jobs:
@@ -664,6 +666,16 @@ jobs:
             exit 1
           }
           $windowsVersion = $env:WINDOWS_VERSION
+          $cargo = Get-Content pc/Cargo.toml -Raw
+          if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $cargoVersion = $Matches[1]
+          } else {
+            $cargoVersion = ''
+          }
+          if ($cargoVersion -ne $windowsVersion) {
+            Write-Error "WINDOWS_VERSION ($windowsVersion) does not match pc/Cargo.toml ($cargoVersion). Update both, and pc/installer/kotone.iss, together."
+            exit 1
+          }
           "DISPLAY_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "YTM_VERSION=$windowsVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Windows display version: $windowsVersion (mobile $version, build $env:GITHUB_RUN_NUMBER)"

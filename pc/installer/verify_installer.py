@@ -89,6 +89,32 @@ def check_script(iss: str) -> None:
         check((INSTALLER / name.replace("\\", "/")).is_file(), f"kotone.iss: {name} does not exist")
 
 
+def check_versions(iss: str) -> None:
+    """The exe's file version, the app and the installer must agree (#353).
+
+    A local build without YTM_VERSION takes Cargo.toml's version (build.rs),
+    CI sets YTM_VERSION from the workflow's WINDOWS_VERSION, and the installer
+    defaults to kotone.iss's AppVersion, so all three have to match.
+    """
+    cargo = re.search(r'^version\s*=\s*"([^"]+)"', read(PC / "Cargo.toml"), re.M)
+    check(cargo, "Cargo.toml: no package version")
+    if not cargo:
+        return
+    version = cargo.group(1)
+    iss_version = re.search(r'#define AppVersion "([^"]+)"', iss)
+    check(
+        iss_version and iss_version.group(1) == version,
+        f"kotone.iss: default AppVersion is not Cargo.toml's {version}",
+    )
+    workflow = PC.parent / ".github" / "workflows" / "ios-build.yml"
+    if workflow.is_file():
+        windows = re.search(r"^\s*WINDOWS_VERSION:\s*'([^']+)'", read(workflow), re.M)
+        check(
+            windows and windows.group(1) == version,
+            f"ios-build.yml: WINDOWS_VERSION is not Cargo.toml's {version}",
+        )
+
+
 def check_texts(offered: dict[str, str]) -> None:
     check(len(offered) == LANGUAGE_COUNT, f"kotone.iss offers {len(offered)} languages, not {LANGUAGE_COUNT}")
     check(next(iter(offered), "") == "en", "kotone.iss: English, the fallback, is not first")
@@ -272,6 +298,7 @@ def main() -> int:
     iss = read(INSTALLER / "kotone.iss")
     offered = languages(iss)
     check_script(iss)
+    check_versions(iss)
     check_texts(offered)
     check_message_files(offered, args.inno_dir)
     check_locales(offered)

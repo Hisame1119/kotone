@@ -28,6 +28,7 @@
   - `MinTapTarget`: 見た目の子をそのまま中央に置き、外側 44 でタップを受ける。`semanticLabel` を渡すと読み上げを外側にまとめ、内側の読み上げは除外する。
 - **見た目は変えず、タップ領域だけ広げる。** 背景のあるボタン（ピル・円）は、見た目の部品を `IgnorePointer` で下に敷き、44 のボタンを重ねる（例: `full_screen_player_screen.dart` の `_BottomActionIcon` はピル 46×36＋タップ 46×44、`sheet_route.dart` の `SheetCircleButton` は円 34＋タップ 44）。
 - 40・34・36 などの固定寸法でタップ領域を書かない。`MaterialTapTargetSize.shrinkWrap` を使う場合は `minimumSize` を `kMinTapTarget` にする。
+- `IconButton` の実際のタップ領域は `constraints` だけでは決まらない。Android・iOS では既定の余白で 48 まで広がるが、Windows・パソコンのブラウザでは広がらない。また、親の高さが 44 未満だと、どの環境でもその高さに抑えられる。`constraints` を `kMinTapTargetConstraints` にし、親にも 44 以上の高さを持たせる（例: `search_screen.dart` の `_SearchFieldPill` は枠 42＋列 44）。確認は `test/app/small_tap_targets_test.dart` のように Android・iOS・Windows で行う。
 - 隣接ボタンはタップ領域を重ねない。誤操作の影響が大きい対（歌詞ヘッダーの高評価・低評価）は中心間距離 44 以上で隣接させる。
 - 文字列の一部がリンクの行（`TextSpan` の一部を押す）は、行の高さを変えずに当たり判定を重ねる。再生中画面のアーティスト・アルバム行は `lib/features/player/presentation/widgets/track_artist_album_line.dart`:
   - 断片は `buildTrackArtistAlbumSegments` で 1 か所から作り、表示 `TrackArtistAlbumLine` と当たり判定 `TrackArtistAlbumHitLayer` で共有する。
@@ -224,19 +225,20 @@
   - `smartHold != none` の間はスマートの音声・ジャケット・スマートだけの歌詞（単曲所有・手動まとまり・手動タスクのどれもない曲）・スマートまとまりの画像を新規開始しない。実行中のスマート音声（`audioReceived == false`）は待機へ戻し、音声保存済みで歌詞だけ取得中のスマート専用曲は世代を進めて通信を取り消し列の先頭へ `queued` で戻す。スマートまとまりの画像は通信中の最大 4 枚だけ完了させて残りを `_deferredCollectionImageIds` へ後回しにする。手動（単曲・まとまり・手動歌詞・手動まとまり画像）とスマート更新の一覧取得は制限しない。待機が解けたら `_pumpQueue()`・`_pumpLyricsQueue()`・`_resumeDeferredCollectionImages()` を必ず呼ぶ。
 - 受信完了フラグ `audioReceived` は実行開始時に必ず落とす。
 - 期限（`download_controller.dart` 先頭の定数）: ストリーム解決 30 秒、音声受信の無進捗 20 秒（受信バイト数が増えない時間、開始から数える）、受信全体 15 分。期限切れは失敗として枠を解放する。保存局面には失敗期限を付けず、60 秒超で診断ログだけ残し、完了まで枠を持つ。ジャケットは猶予 1.5 秒・期限 15 秒で、間に合わなければ無しで保存する。
-- スマートの自動再試行とオフライン失敗（#315）: 最大 3 回、間隔 1／5／15 分（`downloadSmartRetryDelays`）。ただしスマートの失敗を確定する前に、HTTP 応答（429 等）が無くオフラインが原因（通信状態が `offline`、実行中に一度でも `offline`、または `onlineCheckerProvider` がオフライン）と確認できたら `retryCount` を増やさず `retryAt` なしで待機へ戻す。判定は `_runSingleDownload` の `catch` で `await` し、判定中は枠を解放せず、完了後にタスク状態・優先度・割り込み・`_isSmartOff` を読み直す。`onlineCheckerProvider` がオフラインを返した時だけ `_internetLost` を立て（オンラインを返した時だけ消す）、待機中のスマートがあり通信状態による待機中でない間だけ、通信変化時は即時・以後は 1／2／5／5… 分間隔の単一タイマーで調べ直す。再試行待ちは待機の一種で、`retryAt`・`retryCount` を永続化し、起床タイマーは最も近い再開時刻へ 1 つだけ（`_rescheduleRetryWakeTimer`、スマート待機中はスマートを対象外）。再開時刻を過ぎた分にはタイマーを張らない（枠が埋まっている間の空回り防止）ため、起動判定とタイマー設定は同じ時刻で行い（`_pumpQueue`）、タイマーを組み直す経路は必ずポンプを伴わせる。上限後は失敗として残し、永続化しない。手動の失敗は自動再試行しない。手動昇格では再開時刻と回数を戻して即時対象にする。
+- とても遅い受信の中断（#310）: 直近 60 秒の平均が 16 KB/秒（`downloadSlowBytesPerSecond`）未満で、今すぐ始められる別の曲（`_canStartNow`。`_pumpQueue` と共用）がある時だけ、受信を中断して枠を空ける。無ければ全体期限まで続け、10 秒ごとに判定し直す。中断した曲はスマート・手動とも下の間隔で自動再試行する（最初から取り直し、優先順位は保つ。オンライン確認はしない）。中断が 3 回続いたら回線全体が遅いとみなして中断をやめ、下限以上の速さで受信し終えた曲が出たら戻す（`_slowStreak`。保存しない）。
+- スマートの自動再試行とオフライン失敗（#315）: 最大 3 回、間隔 1／5／15 分（`downloadSmartRetryDelays`）。ただしスマートの失敗を確定する前に、HTTP 応答（429 等）が無くオフラインが原因（通信状態が `offline`、実行中に一度でも `offline`、または `onlineCheckerProvider` がオフライン）と確認できたら `retryCount` を増やさず `retryAt` なしで待機へ戻す。判定は `_runSingleDownload` の `catch` で `await` し、判定中は枠を解放せず、完了後にタスク状態・優先度・割り込み・`_isSmartOff` を読み直す。`onlineCheckerProvider` がオフラインを返した時だけ `_internetLost` を立て（オンラインを返した時だけ消す）、待機中のスマートがあり通信状態による待機中でない間だけ、通信変化時は即時・以後は 1／2／5／5… 分間隔の単一タイマーで調べ直す。再試行待ちは待機の一種で、`retryAt`・`retryCount` を永続化し、起床タイマーは最も近い再開時刻へ 1 つだけ（`_rescheduleRetryWakeTimer`、スマート待機中はスマートを対象外）。再開時刻を過ぎた分にはタイマーを張らない（枠が埋まっている間の空回り防止）ため、起動判定とタイマー設定は同じ時刻で行い（`_pumpQueue`）、タイマーを組み直す経路は必ずポンプを伴わせる。上限後は失敗として残し、永続化しない。手動の失敗は、遅さによる中断（#310）を除いて自動再試行しない。手動の再試行待ちは、単曲の再指定ですぐ対象になり、再起動すると普通の待機へ戻る。手動昇格では再開時刻と回数を戻して即時対象にする。
 - スマートをオフにした時（`setSmartDownloadsEnabled(false)`）: 待機中のスマート（再試行待ち・割り込みで戻した曲を含む）を 1 回の状態更新でまとめて取り消す（`_cancelWaitingSmartDownloads`。1 曲ずつ `cancelDownload` を呼ぶと、その都度のポンプで次のスマートが始まる）。実行中の 1 曲・手動・保存済みの曲には触れない。
   - オフの間は、実行中のスマートが失敗しても再試行せず、単曲手動でも割り込まない。起動時はスマートの待機を復元しない（単曲の印か手動のまとまりがある曲と、種別の無い旧形式は復元する）。判定は `_isSmartOff` を使う（読み込み完了前は設定がオフに見えるだけなので数えない）。
   - 更新の途中でオフにしたら投入しない。オンに戻したら、その更新が終わってから 1 回更新し直す。読み込み完了前にオフにした時は、保存済みの他の設定を残してオフにする。
 - 所有判定（まとまり削除・スマート整理・上限追い出し）は、単曲の印 `standaloneTrackIds` と予約 `standaloneReservationIds` の両方を見て、削除の直前に再判定する。削除実行中の曲（`_deletingIds`）は削除完了まで起動しない。
 - 待機キューの永続化形式は `{track, priority, sequence, retryAt?, retryCount?}`。旧形式の `manual` は、単曲の印があれば単曲手動、無ければまとまり手動として復元する。形式を足す時は旧形式の読み込みを壊さない。
-- コレクション画像の取得（並行 4、`_imageFetchParallelism`）は、手動（単曲・まとまり）が待機・実行中の間は新規開始を止め、手動キューが空になったら再開する（`_resumeDeferredCollectionImages`）。単曲自身のジャケット取得は止めない。
+- コレクション画像の取得（並行 4、`_imageFetchParallelism`）は、手動（単曲・まとまり）が待機・実行中（再試行待ちは除く）の間は新規開始を止め、手動キューが空になったら再開する（`_resumeDeferredCollectionImages`）。単曲自身のジャケット取得は止めない。
 - 旧記録の尺の補完（`_backfillRecordDurations`）は、オンラインの時だけ、1 回 20 曲・並行 2、最近再生・ピンを優先する（`durationBackfillPriorityProvider`）。
 - スマートの容量目安と使用量は `DownloadsState` の共通計算だけを使う（設定とライブラリのカードで別々に計算しない）。
   - 目安（`estimateOfflineMixBytes`）は Offline Mix の上限曲数分だけで、ライブラリのまとまりは含まない。1 曲の目安は、音質別の初期値（高音質 7.5 MiB・標準 3.8 MiB）を 10 曲分の重みとして、保存済みの全曲（`audioSizeBytes > 0`）の `totalSizeBytes` と混ぜた平均。
   - 使用量（`smartUsage`）はスマートのまとまりの曲のうち保存済みの分。重複は 1 回だけ数え、手動でも保存した曲を含める。歌詞と `images/` は含まない。
   - 使用量の行（`smartDownloadsUsage`）は、設定ではオンなら 0 曲でも、オフなら保存済みの曲が残るときだけ出す。カードでは残るときだけ出す。容量は `formatStorageBytes` で整形し、ARB に単位を書かない。
-- ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。
+- ダウンロードページのキュー表示は `DownloadsState` の公開状態（実行中を先頭、待機は実効順序）だけで組む。手動は曲ごとの行、スマートは合計 1 行。同じ優先順位の中では再試行待ちを後ろに並べる。再開時刻を過ぎて枠が空くのを待つ間だけ、起動順（再試行待ちも `sequence` 順）とずれることがある。
 - 待機中と実行中の表示（#336）: 進捗の輪（`CircularProgressIndicator`）は実行中（`DownloadsState.isRunning`）だけに出し、待機中（`queued`、再試行待ち・Wi-Fi 待ちを含む）は動かない時計の印（`Icons.schedule_rounded`）にする（キュー行・プレイヤー・曲の行・まとまり・エピソードのボタン共通）。`DownloadsState.isDownloading` は取り消し・二重投入判定のため待機中を含めたままにする。
 
 ---

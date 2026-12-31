@@ -269,6 +269,15 @@ pub fn flat_bar_color(app: &App) -> Option<Color32> {
     (app.flat_bg || theme::file_background().is_some()).then(|| base_color(app))
 }
 
+/// The least opacity of the white bars in light mode. They have no blur there, so what's
+/// behind them would show through the text (#361).
+const LIGHT_BAR_ALPHA: f32 = 0.92;
+
+/// A bar's opacity as drawn: the theme's `alpha`, but in light mode never too thin to read on.
+fn bar_opacity(alpha: f32, light: bool) -> f32 {
+    if light { alpha.max(LIGHT_BAR_ALPHA) } else { alpha }
+}
+
 /// The docked or floating player bar's fill at `alpha`; `flat`: the page's colour, if flat.
 pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32) -> Color32 {
     if let Some(c) = flat {
@@ -276,7 +285,7 @@ pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32)
     }
     match crate::preset::colour(&look.chrome.bar_color).filter(|_| !theme::light()) {
         Some(c) => theme::with_alpha(c, alpha),
-        None => theme::panel(alpha),
+        None => theme::panel(bar_opacity(alpha, theme::light())),
     }
 }
 
@@ -4550,6 +4559,35 @@ mod tests {
         let c = egui::Color32::from_rgb(10, 80, 120);
         assert_eq!(super::bar_fill(Some(c), look, 0.5), c);
         assert_ne!(super::bar_fill(None, look, 1.0), c);
+    }
+
+    /// In light mode the title, and the dimmer artist and times, read on the bars whatever
+    /// is behind them; the dark bars keep the theme's own opacity (#361).
+    #[test]
+    fn light_bars_read_over_anything() {
+        use crate::theme::{TEXT_DIM_LIGHT, TEXT_LIGHT, contrast, over};
+        use egui::Color32;
+        let theme_alpha = crate::preset::all()[0].app.bar_alpha;
+        // Black, white and what's between, and the strong colours covers have.
+        let behind = [0x000000u32, 0xffffff, 0x808080, 0x404040, 0xc0c0c0, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff]
+            .map(|v| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8));
+        // What the docked and floating bars, and the compact mini player and nav, add to it.
+        for extra in [0.0, 0.07, 0.08, 0.14] {
+            let alpha = theme_alpha + extra;
+            assert_eq!(super::bar_opacity(alpha, false), alpha);
+            let fill = Color32::from_white_alpha((super::bar_opacity(alpha, true) * 255.0) as u8);
+            for back in behind {
+                let shown = over(fill, back);
+                for ink in [TEXT_LIGHT, TEXT_DIM_LIGHT] {
+                    let ratio = contrast(ink, shown);
+                    assert!(ratio >= 4.5, "{ink:?} on a {alpha} bar over {back:?}: {ratio:.2}");
+                }
+            }
+            // Black text behind the bar hardly differs from the white around it.
+            assert!(contrast(over(fill, Color32::BLACK), over(fill, Color32::WHITE)) < 1.25);
+        }
+        // Already more solid than that: left alone.
+        assert_eq!(super::bar_opacity(1.0, true), 1.0);
     }
 
     #[test]

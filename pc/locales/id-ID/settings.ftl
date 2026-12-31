@@ -163,7 +163,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Kecepatan dan efek
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali ytm-rs dimulai.
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Kotone dimulai.
 settings-speed = Kecepatan
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
@@ -332,9 +332,6 @@ settings-app-icon-named = Ikon aplikasi: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Izinkan plugin Stream Deck di komputer ini untuk mengontrol pemutaran.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -378,7 +375,7 @@ settings-song-notifications-unavailable = Memerlukan aplikasi yang sudah terpasa
 settings-song-notifications = Notifikasi lagu
 settings-close-to-tray-restart-desc = Di Wayland, jendela hanya dapat disembunyikan di tray dan ditampilkan kembali setelah aplikasi dimulai ulang. Hingga saat itu, tombol × hanya akan meminimalkannya.
 settings-title-bar = Bilah judul
-settings-title-bar-desc = Menentukan dekorasi bilah judul dan tombol jendela. Opsi Otomatis akan menggunakan dekorasi bawaan ytm-rs jika lingkungan desktop tidak menyediakannya (misalnya GNOME di Wayland).
+settings-title-bar-desc = Menentukan dekorasi bilah judul dan tombol jendela. Opsi Otomatis akan menggunakan dekorasi bawaan Kotone jika lingkungan desktop tidak menyediakannya (misalnya GNOME di Wayland).
 settings-title-bar-restart-desc = Bilah judul berubah mulai dari peluncuran berikutnya.
 settings-collapse-sidebar = Ciutkan bilah samping
 settings-collapse-sidebar-desc = Hanya menampilkan ikon pada bilah samping, cocok untuk layar sempit. Tombol menu di bagian atas juga dapat digunakan.
@@ -433,11 +430,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Pakai pengaturan Windows
 settings-proxy-use-system-system = Pakai pengaturan sistem
 settings-proxy-off = Tanpa proxy
-settings-proxy-desc = Kirim semua yang diambil ytm-rs lewat proxy: lagu, lirik, proses masuk, dan Mendengarkan bersama.
+settings-proxy-desc = Kirim semua yang diambil Kotone lewat proxy: lagu, lirik, proses masuk, dan Mendengarkan bersama.
 settings-proxy-windows-uses = Windows dikonfigurasi untuk menggunakan { $proxy }.
-settings-proxy-windows-none = Windows tidak dikonfigurasi menggunakan proxy, sehingga ytm-rs terhubung langsung.
+settings-proxy-windows-none = Windows tidak dikonfigurasi menggunakan proxy, sehingga Kotone terhubung langsung.
 settings-proxy-environment-sets = Environment mengatur { $proxy }.
-settings-proxy-environment-none = HTTPS_PROXY atau ALL_PROXY tidak disetel, sehingga ytm-rs terhubung langsung.
+settings-proxy-environment-none = HTTPS_PROXY atau ALL_PROXY tidak disetel, sehingga Kotone terhubung langsung.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy sistem
 settings-proxy-address = Alamat proxy
@@ -512,7 +509,7 @@ settings-updates-dev-build = Pembaruan hanya berfungsi pada aplikasi yang terpas
 settings-checking-for-updates = Lagi ngecek pembaruan…
 settings-up-to-date = Anda sudah menggunakan versi terbaru ({ $version }).
 settings-update-downloading = Mengunduh { $version }… { $percent }%
-settings-update-ready = Versi { $version } sudah siap. Akan dipasang saat Anda menutup ytm-rs.
+settings-update-ready = Versi { $version } sudah siap. Akan dipasang saat Anda menutup Kotone.
 settings-update-available = Versi { $version } telah dirilis. { $step }
 settings-update-failed = Gagal memeriksa pembaruan: { $error }
 settings-update-rate-limited = GitHub sedang membatasi pemeriksaan pembaruan dari jaringan Anda. Coba lagi dalam { $minutes } menit.
@@ -528,7 +525,7 @@ settings-restart-to-update = Mulai ulang untuk memperbarui
 settings-download = Unduh
 settings-check-now = Periksa sekarang
 settings-another-copy = Salinan lain
-settings-another-copy-desc = ytm-rs juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
+settings-another-copy-desc = Kotone juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = paket .deb
 settings-another-copy-arch = paket Arch
@@ -543,7 +540,7 @@ settings-copy = Salin
 settings-copy-version-tip = Klik ganda untuk menyalin versi
 settings-version-copied = Versi disalin
 settings-log-files = Berkas log
-settings-log-files-desc = ytm-rs.log sesi ini dan ytm-rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
+settings-log-files-desc = kotone.log sesi ini dan kotone.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Tampilan Kotone didasarkan pada tema Dynamic Background dari toko tema Better Lyrics (oleh chengggit)
 settings-background = Latar belakang
