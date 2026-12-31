@@ -7,9 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
+import 'package:ytm_lyrics_ios/features/cast/data/airplay_display_bridge.dart';
 import 'package:ytm_lyrics_ios/features/cast/data/cast_link.dart';
 import 'package:ytm_lyrics_ios/features/cast/data/routing_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/cast/domain/cast_models.dart';
+import 'package:ytm_lyrics_ios/features/cast/presentation/airplay_controller.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_controller.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
@@ -336,7 +338,11 @@ class FakeLyrics implements LyricsProvider {
 
 /// Everything a cast test needs. Time moves only through [wait].
 class CastBench {
-  CastBench(this.tester) {
+  CastBench(
+    this.tester, {
+    bool? airPlaySupported,
+    AirPlayDisplayBridge? airPlayBridge,
+  }) {
     container = ProviderContainer(
       overrides: [
         tvCastEnabledProvider.overrideWithValue(true),
@@ -357,6 +363,10 @@ class CastBench {
           LyricsRepository(providers: [FakeLyrics()]),
         ),
         stationCatalogProvider.overrideWith((ref) => const [station]),
+        if (airPlaySupported != null)
+          airPlaySupportedProvider.overrideWithValue(airPlaySupported),
+        if (airPlayBridge != null)
+          airPlayDisplayBridgeProvider.overrideWithValue(airPlayBridge),
       ],
     );
   }

@@ -3039,6 +3039,42 @@
   "@castPlaybackFailed": {
     "description": "Error: the TV could not play this song"
   },
+  "castAirPlayAudioTitle": "AirPlay と Bluetooth デバイス",
+  "@castAirPlayAudioTitle": {
+    "description": "TV list (iOS): item that opens the system AirPlay and Bluetooth output picker (noun phrase)"
+  },
+  "castAirPlayAudioSubtitle": "歌詞は TV に出ません",
+  "@castAirPlayAudioSubtitle": {
+    "description": "TV list (iOS): subtitle under the AirPlay and Bluetooth output picker explaining that lyrics are not shown on the TV"
+  },
+  "castAirPlayLyricsTitle": "AirPlay で歌詞を TV に出す",
+  "@castAirPlayLyricsTitle": {
+    "description": "TV list (iOS): item that opens the Screen Mirroring guide for showing lyrics on a TV (verb phrase)"
+  },
+  "castAirPlayLyricsSubtitle": "画面ミラーリングで表示",
+  "@castAirPlayLyricsSubtitle": {
+    "description": "TV list (iOS): subtitle under the AirPlay lyrics item when not currently showing on an external display"
+  },
+  "castAirPlayShowing": "TV に表示中",
+  "@castAirPlayShowing": {
+    "description": "TV list, player button, and mini player (iOS): status label while lyrics are shown on an external display via AirPlay"
+  },
+  "castAirPlayDisconnectFirst": "AirPlay を使うには、先に TV を切断してください。",
+  "@castAirPlayDisconnectFirst": {
+    "description": "TV list (iOS): footer shown while connected to a Cast TV explaining that AirPlay requires disconnecting first"
+  },
+  "castAirPlayGuideSteps": "1. コントロールセンターを開きます。\n2. 「画面ミラーリング」を押して、TV を選びます。\n3. Kotone に戻ると、TV に歌詞が表示されます。",
+  "@castAirPlayGuideSteps": {
+    "description": "AirPlay lyrics guide sheet (iOS): numbered instructions for starting Screen Mirroring from Control Center"
+  },
+  "castAirPlayGuideShowingNote": "現在、TV に歌詞を表示しています。終わる時はコントロールセンターから画面ミラーリングを停止してください。",
+  "@castAirPlayGuideShowingNote": {
+    "description": "AirPlay lyrics guide sheet (iOS): message shown while the lyrics screen is active on the TV, explaining how to stop Screen Mirroring"
+  },
+  "castAirPlayGuideLockNote": "iPhone をロックすると TV の歌詞は止まることがありますが、AirPlay の音声は続きます。",
+  "@castAirPlayGuideLockNote": {
+    "description": "AirPlay lyrics guide sheet (iOS): note explaining that locking the iPhone may pause lyrics on the TV while AirPlay audio continues"
+  },
   "privacyCastTitle": "TV での再生",
   "@privacyCastTitle": {
     "description": "Privacy page: heading of the TV casting section"
