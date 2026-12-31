@@ -70,7 +70,7 @@ Public builds are distributed on the **[Official Website](https://kotone.hisamer
 - [Install Guide FAQ](https://kotone.hisameria.com/guide/faq)
 - [Bug Reports & Feature Requests (GitHub Issues)](https://github.com/Hisame1119/kotone/issues)
 
-The web edition is not publicly distributed or linked; it is maintained as a link-only edition with web-specific limitations (no downloads/offline playback, no playback history, standard audio quality only, no share actions, and per-browser cookie sign-in with server-side sessions disabled).
+The web edition is not publicly distributed or linked; it is maintained as a link-only edition with web-specific limitations (no sign-in, no downloads/offline playback, no playback history, standard audio quality only, and no share actions; account-required actions point to the app download page).
 
 ## Privacy
 

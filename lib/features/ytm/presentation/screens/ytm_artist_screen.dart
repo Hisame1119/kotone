@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -133,6 +135,10 @@ class _YtmArtistScreenState extends ConsumerState<YtmArtistScreen> {
 
   Future<void> _onSubscribePressed(String artistName) async {
     if (_subscribing || _isLoading) return;
+    if (isWebRuntime) {
+      await showWebAppInstallDialog(context);
+      return;
+    }
     final presenter = _messagePresenter();
     if (!ref.read(authControllerProvider).isSignedIn) {
       presenter.show(

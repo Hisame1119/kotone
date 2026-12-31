@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,8 +9,10 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -384,6 +385,10 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
 
   Future<void> _toggleSaved(BuildContext context, String title) async {
     if (_savingShow) return;
+    if (isWebRuntime) {
+      await showWebAppInstallDialog(context);
+      return;
+    }
     final l10n = context.l10n;
     final presenter = AppMessagePresenter.of(context);
     final api = ref.read(ytmPlaylistApiProvider);
@@ -783,7 +788,7 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
               const SizedBox(height: 10),
               Row(
                 children: [
-                  if (!kIsWeb)
+                  if (!isWebRuntime)
                     Builder(
                       builder: (anchor) => EpisodeIconButton(
                         key: const Key('podcast_share_btn'),
@@ -886,7 +891,8 @@ class _YtmPodcastShowScreenState extends ConsumerState<YtmPodcastShowScreen> {
             filterChip(_Filter.inProgress, l10n.podcastFilterInProgress),
           if (filters.containsKey(YtmEpisodeFilter.unplayed))
             filterChip(_Filter.unplayed, l10n.podcastFilterUnplayed),
-          filterChip(_Filter.downloaded, l10n.podcastFilterDownloaded),
+          if (!isWebRuntime)
+            filterChip(_Filter.downloaded, l10n.podcastFilterDownloaded),
         ],
       ),
     );

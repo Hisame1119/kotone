@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
+import '../../../../app/web_app_install_prompt.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -94,6 +96,10 @@ Future<void> setEpisodeSavedForLater(
   YtmEpisode? known,
 }) async {
   final l10n = context.l10n;
+  if (isWebRuntime) {
+    await showWebAppInstallDialog(context);
+    return;
+  }
   final presenter = AppMessagePresenter.of(context);
   if (!ref.read(authControllerProvider).isSignedIn) {
     presenter.show(
@@ -209,6 +215,7 @@ class EpisodeDownloadButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (isWebRuntime) return const SizedBox.shrink();
     final l10n = context.l10n;
     final id = track.videoId;
     final (:downloaded, :running, :waiting, :progress) = ref.watch(

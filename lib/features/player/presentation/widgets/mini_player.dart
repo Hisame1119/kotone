@@ -8,7 +8,9 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../cast/presentation/airplay_controller.dart';
 import '../../../cast/presentation/cast_controller.dart';
@@ -371,7 +373,15 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             padding: EdgeInsets.zero,
                             onPressed: isCandidate
                                 ? null
-                                : () => unawaited(controller.toggleLike(track)),
+                                : () {
+                                    if (isWebRuntime) {
+                                      unawaited(
+                                        showWebAppInstallDialog(context),
+                                      );
+                                      return;
+                                    }
+                                    unawaited(controller.toggleLike(track));
+                                  },
                             icon: Icon(
                               isCurrentLiked && !isCandidate
                                   ? Icons.favorite_rounded

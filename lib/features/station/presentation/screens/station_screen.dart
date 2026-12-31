@@ -11,8 +11,10 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
@@ -404,12 +406,20 @@ class _StationScreenState extends ConsumerState<StationScreen>
   void _toggleCurrentLike() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || current.videoId.isEmpty) return;
+    if (isWebRuntime) {
+      unawaited(showWebAppInstallDialog(context));
+      return;
+    }
     unawaited(ref.read(playerControllerProvider.notifier).toggleLike(current));
   }
 
   void _handleDoubleTapLike() {
     final current = ref.read(stationControllerProvider).current;
     if (current == null || current.videoId.isEmpty) return;
+    if (isWebRuntime) {
+      unawaited(showWebAppInstallDialog(context));
+      return;
+    }
     final wasLiked = ref
         .read(playerControllerProvider)
         .likedVideoIds
@@ -1607,7 +1617,13 @@ class _StationScreenState extends ConsumerState<StationScreen>
             label: isLiked
                 ? sheetContext.l10n.menuUnlike
                 : sheetContext.l10n.menuLike,
-            onTap: () => unawaited(playerNotifier.toggleLike(track)),
+            onTap: () {
+              if (isWebRuntime) {
+                unawaited(showWebAppInstallDialog(context));
+                return;
+              }
+              unawaited(playerNotifier.toggleLike(track));
+            },
           ),
           PlayerMoreSheetItem(
             key: const Key('station_open_in_youtube'),

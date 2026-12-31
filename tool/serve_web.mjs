@@ -58,16 +58,6 @@ export const ALLOWED_INNERTUBE_ENDPOINTS = new Set([
   'next',
   'player',
   'navigation/resolve_url',
-  'account/account_menu',
-  'like/like',
-  'like/removelike',
-  'playlist/get_add_to_playlist',
-  'playlist/create',
-  'browse/edit_playlist',
-  'playlist/delete',
-  'subscription/subscribe',
-  'subscription/unsubscribe',
-  'feedback',
   'live_chat/get_live_chat',
 ]);
 
@@ -90,7 +80,7 @@ const MAX_STREAM_REDIRECTS = 5;
 export const GOOGLEVIDEO_MAX_RANGE_CHUNK_BYTES = 1024 * 1024;
 
 const ALLOWED_CORS_HEADERS =
-  'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua, X-Ytm-Auth-Cookie, X-Ytm-Auth-Header, X-Origin, X-Goog-AuthUser';
+  'Content-Type, Range, X-YouTube-Client-Name, X-YouTube-Client-Version, X-Goog-Visitor-Id, X-Ytm-Target-Ua, X-Origin';
 const EXPOSED_CORS_HEADERS =
   'Content-Length, Content-Range, Accept-Ranges, Content-Type';
 
@@ -597,8 +587,9 @@ export function createWebServer({
   const resolvedWebRoot = path.resolve(webRoot);
   const validatedCorsOrigin = parseAllowedLoopbackOrigin(allowedCorsOrigin);
 
-  // Server-managed shared sessions are intentionally disabled for the link-only
-  // web edition; optional sign-in is browser-local cookie auth per visitor.
+  // Sign-in is disabled on the link-only web edition; GET /api/auth/session
+  // still returns { available: false, signedIn: false } for older cached
+  // clients, and all other /api/auth/* routes return 403.
   function handleAuthApi(req, res, parsedUrl) {
     const method = (req.method || 'GET').toUpperCase();
     if (method === 'OPTIONS') {
@@ -749,25 +740,10 @@ export function createWebServer({
       'x-youtube-client-name',
       'x-youtube-client-version',
       'x-goog-visitor-id',
-      'x-goog-authuser',
     ]) {
       const value = req.headers[key];
       if (typeof value === 'string' && value.length > 0) {
         headers[key] = value;
-      }
-    }
-
-    // Forward only visitor-supplied credentials; never inject server-side auth.
-    if (
-      typeof req.headers['x-ytm-auth-cookie'] === 'string' &&
-      req.headers['x-ytm-auth-cookie'].length > 0
-    ) {
-      headers.Cookie = req.headers['x-ytm-auth-cookie'];
-      if (
-        typeof req.headers['x-ytm-auth-header'] === 'string' &&
-        req.headers['x-ytm-auth-header'].length > 0
-      ) {
-        headers.Authorization = req.headers['x-ytm-auth-header'];
       }
     }
 
@@ -780,8 +756,8 @@ export function createWebServer({
     res.on('close', abortUpstream);
 
     try {
-      // Never follow redirects automatically so Cookie/Authorization cannot be
-      // forwarded to another host or non-HTTPS destination.
+      // Never follow redirects automatically so proxied InnerTube POSTs stay
+      // on the allowlisted upstream host and cannot be redirected elsewhere.
       const upstream = await fetchImpl(targetUrl, {
         method: 'POST',
         headers,

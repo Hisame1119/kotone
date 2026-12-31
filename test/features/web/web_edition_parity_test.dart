@@ -365,27 +365,21 @@ void main() {
     );
   });
 
-  group('A7: Web auth skips server session writes when server auth is disabled', () {
-    test(
-      'signInWithCookieHeader and signOut do not POST/DELETE /api/auth/session',
-      () async {
+  group(
+    'A7: Web auth disables sign-in and clears stored credentials on load',
+    () {
+      test('startup auto-signs out, clears stored credentials and feed cache, and rejects cookie sign-in on web', () async {
         final authCalls = <String>[];
         final dio = Dio();
         dio.httpClientAdapter = _StubAdapter((options) {
           authCalls.add('${options.method} ${options.path}');
-          if (options.path == '/api/auth/session' && options.method == 'GET') {
-            return ResponseBody.fromString(
-              jsonEncode({'available': false, 'signedIn': false}),
-              200,
-              headers: {
-                Headers.contentTypeHeader: ['application/json'],
-              },
-            );
-          }
           return ResponseBody.fromString('{}', 403);
         });
 
-        final store = _InMemoryAuthStore();
+        final existingCreds = YtmAuthCredentials.parseFromCookieHeader(
+          'SAPISID=old_abc123; SID=old_xyz789',
+        )!;
+        final store = _InMemoryAuthStore()..saved = existingCreds;
         final container = ProviderContainer(
           overrides: [
             authCredentialStoreProvider.overrideWithValue(store),
@@ -399,31 +393,23 @@ void main() {
         );
         addTearDown(container.dispose);
 
-        await container
+        final initial = await container
             .read(authControllerProvider.notifier)
             .ensureInitialized();
-        final ok = await container
-            .read(authControllerProvider.notifier)
-            .signInWithCookieHeader('SAPISID=abc123; SID=xyz789');
-        expect(ok, isTrue);
-        expect(store.saved, isNotNull);
-        expect(store.saved!.isServerManaged, isFalse);
-
-        await container.read(authControllerProvider.notifier).signOut();
+        expect(initial.isSignedIn, isFalse);
         expect(store.saved, isNull);
         expect(store.clearCalls, 1);
 
-        expect(
-          authCalls.where((c) => c.startsWith('POST /api/auth/')),
-          isEmpty,
-        );
-        expect(
-          authCalls.where((c) => c.startsWith('DELETE /api/auth/')),
-          isEmpty,
-        );
-      },
-    );
-  });
+        final ok = await container
+            .read(authControllerProvider.notifier)
+            .signInWithCookieHeader('SAPISID=abc123; SID=xyz789');
+        expect(ok, isFalse);
+        expect(container.read(authControllerProvider).isSignedIn, isFalse);
+        expect(store.saved, isNull);
+        expect(authCalls, isEmpty);
+      });
+    },
+  );
 
   group('A8: Web limitations hide unsupported entries', () {
     test('supportedLyricsProviders excludes native-only providers on web', () {
@@ -474,9 +460,10 @@ void main() {
         await tester.pumpWidget(_wrapApp(const AccountPage()));
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const Key('account_paste_cookie_btn')),
+          find.byKey(const Key('account_web_sign_in_btn')),
           findsOneWidget,
         );
+        expect(find.byKey(const Key('account_paste_cookie_btn')), findsNothing);
         expect(find.text('Google でログイン'), findsNothing);
 
         await tester.pumpWidget(_wrapApp(const AboutSettingsPage()));
@@ -636,7 +623,8 @@ void main() {
           final balance = find.byKey(const Key('player_title_center_balance'));
           if (balance.evaluate().isNotEmpty) {
             final box = tester.widget<SizedBox>(balance);
-            expect(box.width, kMinTapTarget);
+            // Web shows Add to playlist + Like (download is hidden).
+            expect(box.width, kMinTapTarget * 2);
           }
         }
 
@@ -669,6 +657,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('同じ配信元のプロキシ経由'), findsOneWidget);
+      expect(find.textContaining('認証用 Cookie の保存や送信は行いません'), findsOneWidget);
       expect(find.textContaining('最大7系統'), findsOneWidget);
       expect(find.text('更新チェック'), findsNothing);
 
