@@ -13,6 +13,7 @@ import '../../../../app/startup_splash_overlay.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 
 import 'package:go_router/go_router.dart';
 
@@ -472,7 +473,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               onPressed: () => unawaited(refreshLibrary()),
               icon: const Icon(Icons.refresh_rounded),
             ),
-          if (canEditYtmPlaylists(ref))
+          if (showsYtmPlaylistAddActions(ref))
             IconButton(
               key: const Key('library_new_playlist_btn'),
               tooltip: l10n.libraryNewPlaylistTooltip,
@@ -521,7 +522,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ),
                     ] else ...[
                       if (!authState.isSignedIn)
-                        _buildEmptyNotice(context, l10n.librarySignInNotice)
+                        isWebRuntime
+                            ? _buildWebAppNotice(context)
+                            : _buildEmptyNotice(
+                                context,
+                                l10n.librarySignInNotice,
+                              )
                       else if ((_loadingRemotePage || accountLibraryLoading) &&
                           remoteItems.isEmpty)
                         const Padding(
@@ -1404,6 +1410,35 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         message,
         style: Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: context.kotoneTheme.fg(0.58)),
+      ),
+    );
+  }
+
+  Widget _buildWebAppNotice(BuildContext context) {
+    final l10n = context.l10n;
+    return Padding(
+      key: const Key('library_web_app_notice'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n.webLibraryAppOnlyNotice,
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: context.kotoneTheme.fg(0.68)),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('library_web_get_app_btn'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+              visualDensity: VisualDensity.standard,
+            ),
+            onPressed: () => unawaited(launchKotoneDownloadPage()),
+            icon: const Icon(Icons.install_mobile_rounded, size: 18),
+            label: Text(l10n.webGetAppAction),
+          ),
+        ],
       ),
     );
   }

@@ -89,11 +89,11 @@ test('/api/auth/* disables server-side shared sessions and blocks writes', async
   });
 });
 
-test('/api/ytm-proxy allows current 14 endpoints, rejects unknown ones, and blocks 3xx redirects', async () => {
+test('/api/ytm-proxy allows only 6 unauthenticated endpoints, strips auth headers, and blocks 3xx redirects', async () => {
   const seenCalls = [];
   const mockFetch = async (url, init) => {
     seenCalls.push({ url, init });
-    if (url.includes('/feedback')) {
+    if (url.includes('/search')) {
       return new Response(null, {
         status: 302,
         headers: { location: 'https://evil.example/steal' },
@@ -105,43 +105,77 @@ test('/api/ytm-proxy allows current 14 endpoints, rejects unknown ones, and bloc
     });
   };
 
-  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('subscription/subscribe'));
-  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('subscription/unsubscribe'));
-  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('feedback'));
-  assert.ok(ALLOWED_INNERTUBE_ENDPOINTS.has('live_chat/get_live_chat'));
+  assert.deepEqual([...ALLOWED_INNERTUBE_ENDPOINTS].sort(), [
+    'browse',
+    'live_chat/get_live_chat',
+    'navigation/resolve_url',
+    'next',
+    'player',
+    'search',
+  ]);
+
+  const removedAccountEndpoints = [
+    'account/account_menu',
+    'like/like',
+    'like/removelike',
+    'playlist/get_add_to_playlist',
+    'playlist/create',
+    'browse/edit_playlist',
+    'playlist/delete',
+    'subscription/subscribe',
+    'subscription/unsubscribe',
+    'feedback',
+  ];
 
   await withServer({ fetchImpl: mockFetch }, async (baseUrl) => {
+    // Allowed endpoint succeeds, never forwards visitor auth headers.
     const allowed = await fetch(
-      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/subscription/subscribe?prettyPrint=false`,
+      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/browse?prettyPrint=false`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Ytm-Auth-Cookie': 'SAPISID=visitor-a',
           'X-Ytm-Auth-Header': 'SAPISIDHASH 1_abc',
+          'X-Goog-AuthUser': '0',
         },
-        body: JSON.stringify({ channelIds: ['UC123'] }),
+        body: JSON.stringify({ browseId: 'FEmusic_home' }),
       },
     );
     assert.equal(allowed.status, 200);
     assert.equal(seenCalls.length, 1);
     assert.equal(seenCalls[0].init.redirect, 'manual');
-    assert.equal(seenCalls[0].init.headers.Cookie, 'SAPISID=visitor-a');
-    assert.equal(seenCalls[0].init.headers.Authorization, 'SAPISIDHASH 1_abc');
+    assert.equal(seenCalls[0].init.headers.Cookie, undefined);
+    assert.equal(seenCalls[0].init.headers.Authorization, undefined);
+    assert.equal(seenCalls[0].init.headers['x-goog-authuser'], undefined);
 
     // Redirect on /api/ytm-proxy must be rejected as 502 without following.
     const redirected = await fetch(
-      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/feedback`,
+      `${baseUrl}/api/ytm-proxy/music/youtubei/v1/search?prettyPrint=false`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Ytm-Auth-Cookie': 'SAPISID=visitor-a',
-        },
-        body: JSON.stringify({ feedbackTokens: ['t'] }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'test' }),
       },
     );
     assert.equal(redirected.status, 502);
+    assert.equal(seenCalls.length, 2);
+
+    // All removed account endpoints must be rejected with 403 without hitting upstream.
+    for (const endpoint of removedAccountEndpoints) {
+      const blocked = await fetch(
+        `${baseUrl}/api/ytm-proxy/music/youtubei/v1/${endpoint}?prettyPrint=false`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Ytm-Auth-Cookie': 'SAPISID=visitor-a',
+          },
+          body: '{}',
+        },
+      );
+      assert.equal(blocked.status, 403, `${endpoint} should be 403`);
+    }
     assert.equal(seenCalls.length, 2);
 
     // Non-allowlisted host or endpoint is 403.

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/app_message_l10n.dart';
 import '../../data/web_server_auth_client.dart';
@@ -23,6 +24,9 @@ class YtmWebViewLoginScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isWebRuntime) {
+      return ColoredBox(color: context.kotoneTheme.scaffoldBg);
+    }
     return buildPlatformLoginScreen(context);
   }
 }

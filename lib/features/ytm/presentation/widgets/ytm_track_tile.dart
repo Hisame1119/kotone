@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/tv_platform.dart';
 import '../../../../core/platform/web_runtime.dart';
@@ -486,7 +487,7 @@ Future<void> showYtmTrackMenu(
       .read(playerControllerProvider)
       .likedVideoIds
       .contains(track.videoId);
-  final canEditPlaylists = canEditYtmPlaylistsNow(ref);
+  final canEditPlaylists = showsYtmPlaylistAddActionsNow(ref);
   final isQuickPinned = ref
       .read(ytmQuickAccessPinsProvider.notifier)
       .isPinned(track);
@@ -657,7 +658,11 @@ Future<void> showYtmTrackMenu(
       final result = controller.addToQueue(track);
       showQueueAddFeedback(presenter, l10n, result, playNext: false);
     case _TrackMenuAction.toggleLike:
-      unawaited(controller.toggleLike(track));
+      if (isWebRuntime) {
+        unawaited(showWebAppInstallDialog(context));
+      } else {
+        unawaited(controller.toggleLike(track));
+      }
     case _TrackMenuAction.toggleDownload:
       final dl = ref.read(downloadControllerProvider.notifier);
       final latest = ref.read(downloadControllerProvider);

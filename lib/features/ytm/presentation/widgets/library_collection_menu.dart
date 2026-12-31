@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../app/app_messages.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -473,7 +474,7 @@ _buildItems(
                 : l10n.artistSubscribe,
             enabled:
                 target.artistSubscriptionEnabled &&
-                ref.read(authControllerProvider).isSignedIn,
+                (isWebRuntime || ref.read(authControllerProvider).isSignedIn),
           ),
         if (hasBrowseId) pinItem(),
       ],
@@ -559,8 +560,8 @@ _buildItems(
     [
       playNext,
       // 自作プレイリストは保存の対象外（大は次に再生／共有の2つ）。
-      if (!isOwn && signedIn && hasApi && hasBrowseId)
-        inLibrary
+      if (!isOwn && (isWebRuntime || (signedIn && hasApi)) && hasBrowseId)
+        (!isWebRuntime && inLibrary)
             ? _item(
                 _CollectionMenuAction.removeFromLibrary,
                 Icons.library_add_check_rounded,
@@ -854,6 +855,12 @@ Future<void> _runAction(
       notify(l10n.menuDownloadDeletedTitle(target.title));
     case _CollectionMenuAction.saveToLibrary:
     case _CollectionMenuAction.removeFromLibrary:
+      if (isWebRuntime) {
+        if (context.mounted) {
+          await showWebAppInstallDialog(context);
+        }
+        return;
+      }
       final saved = action == _CollectionMenuAction.saveToLibrary;
       final changed = await setYtmCollectionInLibrary(
         container,

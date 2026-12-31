@@ -2222,7 +2222,15 @@ class PlayerController extends Notifier<PlayerQueueState> {
   Future<void> _loadPersistedData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final liked = prefs.getStringList(_likedKey) ?? const <String>[];
+      List<String> liked;
+      if (isWebRuntime) {
+        liked = const <String>[];
+        try {
+          await prefs.remove(_likedKey);
+        } catch (_) {}
+      } else {
+        liked = prefs.getStringList(_likedKey) ?? const <String>[];
+      }
       final history =
           prefs.getStringList(_searchHistoryKey) ?? const <String>[];
       final savedVolume = prefs.getDouble(_volumeKey)?.clamp(0.0, 1.0);
@@ -2276,7 +2284,9 @@ class PlayerController extends Notifier<PlayerQueueState> {
         unawaited(_videoBackend.setVolume(savedVolume));
       }
       state = state.copyWith(
-        likedVideoIds: _hasMutatedLikes ? state.likedVideoIds : liked.toSet(),
+        likedVideoIds: isWebRuntime
+            ? const <String>{}
+            : (_hasMutatedLikes ? state.likedVideoIds : liked.toSet()),
         searchHistory: mergedHistory,
         localRecentTracks: mergedRecent,
         recentTracks: _mergedRecent(mergedRecent),
@@ -3873,7 +3883,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }
 
   Future<void> toggleLike(YtmTrack track) async {
-    if (track.videoId.isEmpty) return;
+    if (isWebRuntime || track.videoId.isEmpty) return;
     final canonical = state.canonicalCurrentTrack;
     final current = state.currentTrack;
     final isCurrentMatch =
@@ -3924,6 +3934,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
   /// YouTube Music 側で付けたいいねはローカル記録に無いため、LM 一覧の取得時に
   /// 和集合でマージする。リモートで外された曲を消すことはしない（取り込み専用）。
   void mergeRemoteLikedVideoIds(Iterable<String> videoIds) {
+    if (isWebRuntime) return;
     final nextLikes = Set<String>.from(state.likedVideoIds);
     final sizeBefore = nextLikes.length;
     nextLikes.addAll(videoIds.where((id) => id.isNotEmpty));

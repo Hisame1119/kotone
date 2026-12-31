@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +14,7 @@ import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -394,7 +394,7 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
                 isKnown: _detail != null,
                 filled: true,
               ),
-              if (canEditYtmPlaylists(ref))
+              if (showsYtmPlaylistAddActions(ref))
                 EpisodeIconButton(
                   key: const Key('episode_add_to_playlist_btn'),
                   filled: true,
@@ -403,7 +403,7 @@ class _YtmEpisodeScreenState extends ConsumerState<YtmEpisodeScreen> {
                   onPressed: () =>
                       unawaited(showAddToPlaylistSheet(context, ref, track)),
                 ),
-              if (!kIsWeb)
+              if (!isWebRuntime)
                 Builder(
                   builder: (anchor) => EpisodeIconButton(
                     key: const Key('episode_share_btn'),

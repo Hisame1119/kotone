@@ -11,7 +11,9 @@ import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
@@ -223,6 +225,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPressed: () => unawaited(refreshHome()),
               icon: const Icon(Icons.refresh_rounded),
             ),
+          if (isWebRuntime) const WebHomeAppDownloadButton(),
           IconButton(
             key: const Key('home_search_btn'),
             tooltip: context.l10n.navSearch,

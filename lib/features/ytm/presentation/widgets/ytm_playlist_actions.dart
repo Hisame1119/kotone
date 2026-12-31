@@ -6,8 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
+import '../../../../app/web_app_install_prompt.dart';
 
 import '../../../../core/diagnostics/device_log.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
@@ -25,6 +27,15 @@ bool canEditYtmPlaylists(WidgetRef ref) =>
 bool canEditYtmPlaylistsNow(WidgetRef ref) =>
     ref.read(authControllerProvider).isSignedIn &&
     ref.read(ytmPlaylistApiProvider) != null;
+
+/// プレイリスト追加・新規作成・ライブラリ保存などの入口を表示してよいか。
+/// Web 版ではログイン不要で表示し、タップ時にアプリ導入案内を開く。
+bool showsYtmPlaylistAddActions(WidgetRef ref) =>
+    isWebRuntime || canEditYtmPlaylists(ref);
+
+/// [showsYtmPlaylistAddActions] の非購読版（イベント処理用）。
+bool showsYtmPlaylistAddActionsNow(WidgetRef ref) =>
+    isWebRuntime || canEditYtmPlaylistsNow(ref);
 
 void _toast(
   AppMessagePresenter presenter,
@@ -267,6 +278,10 @@ Future<({String id, String title})?> createYtmPlaylist(
   WidgetRef ref, {
   String? videoId,
 }) async {
+  if (isWebRuntime) {
+    await showWebAppInstallDialog(context);
+    return null;
+  }
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null) return null;
   final presenter = AppMessagePresenter.of(context);
@@ -312,6 +327,10 @@ Future<void> showAddToPlaylistSheet(
   WidgetRef ref,
   YtmTrack track,
 ) async {
+  if (isWebRuntime) {
+    await showWebAppInstallDialog(context);
+    return;
+  }
   final api = ref.read(ytmPlaylistApiProvider);
   if (api == null || track.videoId.isEmpty) return;
   final presenter = AppMessagePresenter.of(context);

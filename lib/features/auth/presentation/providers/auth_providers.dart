@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/dio_provider.dart';
 import '../../../../core/app_message.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../ytm/domain/ytm_models.dart';
 import '../../../ytm/presentation/providers/ytm_providers.dart';
 import '../../data/auth_credential_store.dart';
@@ -57,6 +58,31 @@ class AuthController extends Notifier<YtmAuthState> {
     Completer<YtmAuthState> completer,
   ) async {
     try {
+      if (isWebRuntime) {
+        YtmAuthCredentials? existing;
+        try {
+          existing = await _store.load();
+        } catch (_) {
+          existing = null;
+        }
+        if (existing != null && existing.isValid) {
+          final prevScope = YtmAuthState(credentials: existing).feedCacheScope;
+          try {
+            await ref.read(ytmFeedCacheStoreProvider).clearScope(prevScope);
+          } catch (_) {}
+        }
+        try {
+          await _store.clear();
+        } catch (_) {}
+        if (!ref.mounted) return;
+        state = YtmAuthState(
+          credentials: null,
+          isLoading: false,
+          feedRevision: _feedRevision,
+        );
+        return;
+      }
+
       final serverStatus = await _webAuth.fetchSession();
       if (!ref.mounted) return;
       _serverAuthAvailable = serverStatus.available;
@@ -97,6 +123,7 @@ class AuthController extends Notifier<YtmAuthState> {
 
   /// PC サーバ側の最新認証状態を取得し、サインイン状態の変化があれば同期する。
   Future<WebServerAuthStatus> refreshServerSession() async {
+    if (isWebRuntime) return WebServerAuthStatus.unavailable;
     final status = await _webAuth.fetchSession();
     if (!ref.mounted) return status;
     _serverAuthAvailable = status.available;
@@ -139,6 +166,7 @@ class AuthController extends Notifier<YtmAuthState> {
 
   /// PC ブラウザで Google ログインウィンドウを開く。
   Future<WebServerAuthStatus> startPcBrowserLogin() async {
+    if (isWebRuntime) return WebServerAuthStatus.unavailable;
     final status = await _webAuth.startPcBrowserLogin();
     if (!ref.mounted) return status;
     if (status.pcLoginStatus == 'error' && status.pcLoginMessage != null) {
@@ -151,6 +179,7 @@ class AuthController extends Notifier<YtmAuthState> {
 
   /// 起動中の PC ブラウザログインをキャンセルする。
   Future<WebServerAuthStatus> cancelPcBrowserLogin() async {
+    if (isWebRuntime) return WebServerAuthStatus.unavailable;
     return _webAuth.cancelPcBrowserLogin();
   }
 
@@ -177,6 +206,7 @@ class AuthController extends Notifier<YtmAuthState> {
 
   /// 取得または入力された Cookie ヘッダ文字列を用いてサインインする。
   Future<bool> signInWithCookieHeader(String rawCookie) async {
+    if (isWebRuntime) return false;
     final parsed = YtmAuthCredentials.parseFromCookieHeader(rawCookie);
     if (parsed == null) {
       state = state.copyWith(

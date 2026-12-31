@@ -14,6 +14,7 @@ import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/network/network_status.dart';
@@ -326,7 +327,9 @@ class _AccountSummary extends ConsumerWidget {
                   ],
                 )
               : Text(
-                  context.l10n.accountSignInPrompt,
+                  isWebRuntime
+                      ? context.l10n.webAccountAppOnlyNotice
+                      : context.l10n.accountSignInPrompt,
                   style: TextStyle(fontSize: 12.5, color: surface.fg(0.70)),
                 ),
         ),
@@ -389,26 +392,31 @@ class _AccountActions extends ConsumerWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (!isWebRuntime)
+                if (isWebRuntime)
+                  FilledButton.icon(
+                    key: const Key('account_web_sign_in_btn'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                      visualDensity: VisualDensity.standard,
+                    ),
+                    onPressed: () =>
+                        unawaited(showWebAppInstallDialog(context)),
+                    icon: const Icon(Icons.login_rounded, size: 18),
+                    label: Text(context.l10n.accountSignIn),
+                  )
+                else ...[
                   FilledButton.icon(
                     onPressed: () => context.push('/auth/login'),
                     icon: const Icon(Icons.login_rounded, size: 18),
                     label: Text(context.l10n.accountSignInGoogle),
                   ),
-                if (isWebRuntime)
-                  FilledButton.icon(
-                    key: const Key('account_paste_cookie_btn'),
-                    onPressed: () => unawaited(_showCookieSheet(context, ref)),
-                    icon: const Icon(Icons.key_rounded, size: 18),
-                    label: Text(context.l10n.accountPasteCookie),
-                  )
-                else
                   OutlinedButton.icon(
                     key: const Key('account_paste_cookie_btn'),
                     onPressed: () => unawaited(_showCookieSheet(context, ref)),
                     icon: const Icon(Icons.key_rounded, size: 18),
                     label: Text(context.l10n.accountPasteCookie),
                   ),
+                ],
               ],
             ),
         ],
@@ -424,6 +432,10 @@ class _AccountActions extends ConsumerWidget {
   }
 
   Future<void> _showCookieSheet(BuildContext context, WidgetRef ref) async {
+    if (isWebRuntime) {
+      await showWebAppInstallDialog(context);
+      return;
+    }
     final presenter = AppMessagePresenter.of(context);
     final l10n = context.l10n;
     final rawCookie = await showStackedSheet<String>(

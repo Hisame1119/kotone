@@ -14,6 +14,7 @@ import '../../../../app/app_layout.dart';
 import '../../../../app/app_messages.dart';
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
+import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/app_message.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/platform/tv_platform.dart';
@@ -3288,7 +3289,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               showQueueAddFeedback(presenter, l10n, result, playNext: true);
             },
           ),
-          if (canEditYtmPlaylists(sheetRef))
+          if (showsYtmPlaylistAddActions(sheetRef))
             PlayerMoreSheetItem(
               key: const Key('player_menu_add_to_playlist'),
               icon: Icons.playlist_add_rounded,
@@ -3322,12 +3323,18 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 : Icons.favorite_border_rounded,
             label: liked ? l10n.menuUnlike : l10n.menuLike,
             iconColor: liked ? const Color(0xFFFF2D55) : null,
-            closeOnTap: false,
-            onTap: () => unawaited(
-              sheetRef
-                  .read(playerControllerProvider.notifier)
-                  .toggleLike(target),
-            ),
+            closeOnTap: isWebRuntime,
+            onTap: () {
+              if (isWebRuntime) {
+                unawaited(showWebAppInstallDialog(context));
+                return;
+              }
+              unawaited(
+                sheetRef
+                    .read(playerControllerProvider.notifier)
+                    .toggleLike(target),
+              );
+            },
           ),
         ];
       },
@@ -3475,24 +3482,31 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             label: albumInLibrary ? l10n.menuSaved : l10n.menuSaveToLibrary,
             subtitle: target.album,
             selected: albumInLibrary,
-            enabled: albumBrowseId != null && canEditYtmPlaylists(sheetRef),
-            closeOnTap: false,
-            onTap: () => unawaited(
-              setYtmCollectionInLibrary(
-                container,
-                notify,
-                LibraryCollectionTarget(
-                  kind: LibraryCollectionKind.album,
-                  title: target.album ?? target.title,
-                  browseId: albumBrowseId ?? '',
-                  subtitle: target.artist,
-                  artworkUrl: target.artworkUrl,
-                  inLibrary: albumInLibrary,
+            enabled:
+                albumBrowseId != null && showsYtmPlaylistAddActions(sheetRef),
+            closeOnTap: isWebRuntime,
+            onTap: () {
+              if (isWebRuntime) {
+                unawaited(showWebAppInstallDialog(context));
+                return;
+              }
+              unawaited(
+                setYtmCollectionInLibrary(
+                  container,
+                  notify,
+                  LibraryCollectionTarget(
+                    kind: LibraryCollectionKind.album,
+                    title: target.album ?? target.title,
+                    browseId: albumBrowseId ?? '',
+                    subtitle: target.artist,
+                    artworkUrl: target.artworkUrl,
+                    inLibrary: albumInLibrary,
+                  ),
+                  saved: !albumInLibrary,
+                  l10n: l10n,
                 ),
-                saved: !albumInLibrary,
-                l10n: l10n,
-              ),
-            ),
+              );
+            },
           ),
           if (!isWebRuntime)
             PlayerMoreSheetItem(
@@ -3582,6 +3596,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
             selected: playerState.hasSleepTimer,
             onTap: () => unawaited(showSleepTimerSheet(context)),
           ),
+          if (isWebRuntime)
+            PlayerMoreSheetItem(
+              key: const Key('player_menu_get_app'),
+              icon: Icons.install_mobile_rounded,
+              label: l10n.webGetAppAction,
+              onTap: () => unawaited(launchKotoneDownloadPage()),
+            ),
         ];
       },
     );
@@ -3772,6 +3793,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                 const Spacer(),
                 if (showCast) const CastButton(),
                 sleepTimerButton,
+                if (isWebRuntime) const WebPlayerAppDownloadButton(),
                 moreButton,
               ],
             ),
@@ -3993,7 +4015,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     YtmTrack track,
   ) {
     final actionTrack = playerState.canonicalCurrentTrack ?? track;
-    final showPlaylistButton = canEditYtmPlaylists(ref);
+    final showPlaylistButton = showsYtmPlaylistAddActions(ref);
     return Align(
       alignment: AlignmentDirectional.centerEnd,
       child: Padding(
@@ -4442,7 +4464,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   }) {
     final controller = ref.read(playerControllerProvider.notifier);
     final showPlaylistButton =
-        canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
+        showsYtmPlaylistAddActions(ref) && track.videoId.isNotEmpty;
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final isTvMode = ref.watch(isTvModeProvider);
     // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 kMinTapTarget）の合計幅。
@@ -4630,7 +4652,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
           tooltip: playerState.isCurrentLiked
               ? context.l10n.menuUnlike
               : context.l10n.menuLike,
-          onPressed: () => unawaited(controller.toggleLike(track)),
+          onPressed: () {
+            if (isWebRuntime) {
+              unawaited(showWebAppInstallDialog(context));
+              return;
+            }
+            unawaited(controller.toggleLike(track));
+          },
           icon: AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
             switchInCurve: AppMotion.standard,

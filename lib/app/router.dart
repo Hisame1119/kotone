@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +28,7 @@ import '../l10n/app_l10n.dart';
 import 'app_layout.dart';
 import 'app_shell.dart';
 import 'app_theme.dart';
+import 'web_app_install_prompt.dart';
 import '../features/settings/presentation/providers/appearance_provider.dart';
 
 /// ルートナビゲータのキー。アップデートポップアップなど、
@@ -184,11 +187,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/auth/login',
         parentNavigatorKey: rootNavigatorKey,
-        pageBuilder: (context, state) => CupertinoPage<void>(
-          key: state.pageKey,
-          fullscreenDialog: true,
-          child: const YtmWebViewLoginScreen(),
-        ),
+        pageBuilder: (context, state) => isWebRuntime
+            ? NoTransitionPage<void>(
+                key: state.pageKey,
+                child: const _WebAuthLoginRedirect(),
+              )
+            : CupertinoPage<void>(
+                key: state.pageKey,
+                fullscreenDialog: true,
+                child: const YtmWebViewLoginScreen(),
+              ),
       ),
     ],
   );
@@ -236,6 +244,39 @@ class _SettingsSheetLauncherState
       if (rootContext != null && rootContext.mounted) {
         showAccountSheet(rootContext, openSettings: true);
       }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ColoredBox(color: context.kotoneTheme.scaffoldBg);
+}
+
+/// On web, `/auth/login` never reaches the manual cookie form: it navigates to
+/// `/home` and opens the app-install dialog on the next frame once `/home` is
+/// committed to the root navigator.
+class _WebAuthLoginRedirect extends ConsumerStatefulWidget {
+  const _WebAuthLoginRedirect();
+
+  @override
+  ConsumerState<_WebAuthLoginRedirect> createState() =>
+      _WebAuthLoginRedirectState();
+}
+
+class _WebAuthLoginRedirectState extends ConsumerState<_WebAuthLoginRedirect> {
+  @override
+  void initState() {
+    super.initState();
+    final rootNavigatorKey = ref.read(rootNavigatorKeyProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      GoRouter.of(context).go('/home');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final rootContext = rootNavigatorKey.currentContext;
+        if (rootContext != null && rootContext.mounted) {
+          unawaited(showWebAppInstallDialog(rootContext));
+        }
+      });
     });
   }
 

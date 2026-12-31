@@ -2761,7 +2761,7 @@
   "@privacyYtmBody": {
     "description": "プライバシー説明の本文（YouTube MusicとGoogleへの送信、認証情報、再生履歴）"
   },
-  "privacyYtmBodyWeb": "Web 版では、検索・再生・いいね・プレイリスト操作、および音源・ジャケット画像・ライブ配信（HLS）の取得が、同じ配信元のプロキシ経由で Google / YouTube へ送られます。ログインする場合は認証用の Cookie をブラウザ内の保存領域にだけ保持し、サーバーには保存しません。リクエスト時にのみプロキシ経由で Google / YouTube へ転送され、ログアウトでブラウザから削除されます。\n\nWeb 版では YouTube Music への再生履歴・再生位置の送信は行いません。",
+  "privacyYtmBodyWeb": "Web 版では、検索・再生、および音源・ジャケット画像・ライブ配信（HLS）の取得が、同じ配信元のプロキシ経由で Google / YouTube へ送られます。Web 版はログイン機能を持たず、認証用 Cookie の保存や送信は行いません。\n\nWeb 版では YouTube Music への再生履歴・再生位置の送信も行いません。",
   "@privacyYtmBodyWeb": {
     "description": "プライバシー説明: Web 版での YouTube Music と Google への通信・同一オリジンプロキシ経由・ブラウザ保存 Cookie の説明"
   },
@@ -2817,7 +2817,7 @@
   "@privacyStorageBody": {
     "description": "プライバシー説明の本文（キャッシュ・ダウンロード・履歴・診断ログの保持）"
   },
-  "privacyStorageBodyWeb": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、検索履歴、最近再生した曲、設定、およびログイン時の認証用 Cookie がブラウザ内に保存されます。Web 版ではダウンロード・オフライン音声の保存は行いません。\n\n翻訳キャッシュは最大60件で期限はなく、キャッシュ消去で歌詞キャッシュと一緒に削除できます。検索履歴は最大20件で、検索画面から個別にも全件でも削除できます。ブラウザ内の最近再生した曲は最大30曲で、新しく再生すると古い曲から押し出されます。最近再生した曲の一覧にある曲のメニューから 1 曲ずつ削除できます。設定は変更またはブラウザのデータ消去まで保持されます。\n\n診断ログはメモリ内に最大60行保持し、識別情報を書かない設計です。",
+  "privacyStorageBodyWeb": "歌詞キャッシュ（最大60曲・7日）、翻訳キャッシュ、検索履歴、最近再生した曲、および設定がブラウザ内に保存されます。Web 版では認証用 Cookie の保存や、ダウンロード・オフライン音声の保存は行いません。\n\n翻訳キャッシュは最大60件で期限はなく、キャッシュ消去で歌詞キャッシュと一緒に削除できます。検索履歴は最大20件で、検索画面から個別にも全件でも削除できます。ブラウザ内の最近再生した曲は最大30曲で、新しく再生すると古い曲から押し出されます。最近再生した曲の一覧にある曲のメニューから 1 曲ずつ削除できます。設定は変更またはブラウザのデータ消去まで保持されます。\n\n診断ログはメモリ内に最大60行保持し、識別情報を書かない設計です。",
   "@privacyStorageBodyWeb": {
     "description": "プライバシー説明: Web 版でブラウザ内に保存されるデータの説明"
   },
@@ -3738,5 +3738,29 @@
   "searchLoadMore": "続きを読み込む",
   "@searchLoadMore": {
     "description": "検索結果で自動補完上限に達した後に手動で次ページを読み込むボタン（動詞句）"
+  },
+  "webInstallDialogTitle": "Kotone アプリで利用できます",
+  "@webInstallDialogTitle": {
+    "description": "Web 版でアカウント必須操作を行った際に開くアプリ導入案内ダイアログのタイトル（名詞句／文）。"
+  },
+  "webInstallDialogBody": "ログインやライブラリ、いいね、プレイリスト編集などの機能は Kotone アプリで利用できます。",
+  "@webInstallDialogBody": {
+    "description": "Web 版のアプリ導入案内ダイアログの本文。アカウントが必要な機能はアプリで利用できる旨を説明する。"
+  },
+  "webGetAppAction": "アプリを入手",
+  "@webGetAppAction": {
+    "description": "Web 版から公式ダウンロードページを開くボタン・メニュー項目・読み上げ名（動詞句）。"
+  },
+  "webHomeAppButton": "アプリ",
+  "@webHomeAppButton": {
+    "description": "Web 版ホーム画面上部バーのコンパクトなダウンロード導線ボタンの短いラベル（名詞）。360pt 幅・文字拡大 1.3 でも収まる長さにする。"
+  },
+  "webAccountAppOnlyNotice": "アカウント連携は Kotone アプリで利用できます。",
+  "@webAccountAppOnlyNotice": {
+    "description": "Web 版のアカウントカード未ログイン時に表示する案内文。"
+  },
+  "webLibraryAppOnlyNotice": "ライブラリは Kotone アプリで利用できます。",
+  "@webLibraryAppOnlyNotice": {
+    "description": "Web 版のライブラリ画面に表示する案内文。"
   }
 }
