@@ -13,8 +13,8 @@ const TEXT_DIM: Color32 = Color32::from_rgb(178, 172, 186);
 const TEXT_FAINT: Color32 = Color32::from_rgb(130, 124, 140);
 /// Light mode's counterparts.
 const BG_LIGHT: Color32 = Color32::from_rgb(246, 244, 248);
-const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
-const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
+pub(crate) const TEXT_LIGHT: Color32 = Color32::from_rgb(22, 20, 26);
+pub(crate) const TEXT_DIM_LIGHT: Color32 = Color32::from_rgb(86, 82, 94);
 const TEXT_FAINT_LIGHT: Color32 = Color32::from_rgb(124, 118, 132);
 /// Default accent until a cover provides one (YouTube Music red, slightly warm).
 pub const RED: Color32 = Color32::from_rgb(255, 48, 72);
@@ -783,7 +783,7 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// WCAG contrast between two opaque colours.
-fn contrast(a: Color32, b: Color32) -> f32 {
+pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

@@ -55,7 +55,10 @@ class _SearchCategoryItem {
 
 /// 検索タブ画面（検索欄直結・アイコンフィルタ・履歴・Apple風2列カラーカテゴリ・発見棚）。
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.onRegisterBackHandler});
+
+  /// Registers this tab's back handler with [AppShell] (non-TV only).
+  final void Function(bool Function()? handler)? onRegisterBackHandler;
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -144,8 +147,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void initState() {
     super.initState();
     _searchFocusNode.addListener(_onSearchFocusChanged);
+    widget.onRegisterBackHandler?.call(_handleBack);
     _scheduleConsumePendingFocus();
     _scheduleConsumeRequest();
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onRegisterBackHandler != widget.onRegisterBackHandler) {
+      oldWidget.onRegisterBackHandler?.call(null);
+      widget.onRegisterBackHandler?.call(_handleBack);
+    }
+  }
+
+  bool _handleBack() {
+    if (!mounted) return false;
+    final showBack =
+        _isSearchFocused || _hasSearched || _queryController.text.isNotEmpty;
+    if (!showBack) return false;
+    _exitSearch();
+    return true;
   }
 
   /// Runs a search requested by another screen, such as a hashtag tap.
@@ -228,6 +250,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   void dispose() {
+    widget.onRegisterBackHandler?.call(null);
     _searchCancelToken?.cancel('disposed');
     _searchFocusNode.removeListener(_onSearchFocusChanged);
     _queryController.dispose();
@@ -558,10 +581,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             key: const Key('search_back_button'),
                             tooltip: context.l10n.searchCloseTooltip,
                             padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 36,
-                              height: 36,
-                            ),
+                            constraints: kMinTapTargetConstraints,
                             onPressed: _exitSearch,
                             icon: const Icon(
                               Icons.arrow_back_ios_new_rounded,
@@ -576,35 +596,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
             Expanded(
-              child: AnimatedContainer(
-                duration: AppMotion.fast,
-                curve: AppMotion.standard,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppGlass.isLiquidGlass
-                      ? surface.fill(0.13)
-                      : (surface.isDark
-                            ? const Color(0xFF1A1A22)
-                            : surface.elevatedBg),
-                  gradient: AppGlass.isLiquidGlass && surface.isDark
-                      ? LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Colors.white.withValues(alpha: 0.20),
-                            Colors.white.withValues(alpha: 0.06),
-                          ],
-                        )
-                      : null,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: surface.hairline(
-                      AppGlass.isLiquidGlass
-                          ? (_isSearchFocused ? 0.48 : 0.28)
-                          : (_isSearchFocused ? 0.28 : 0.12),
-                    ),
-                  ),
-                ),
+              child: _SearchFieldPill(
+                focused: _isSearchFocused,
                 child: Row(
                   children: [
                     const SizedBox(width: 12),
@@ -674,10 +667,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               key: const ValueKey('search_clear_visible'),
                               tooltip: context.l10n.commonClearSearch,
                               padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(
-                                minWidth: 34,
-                                minHeight: 34,
-                              ),
+                              constraints: kMinTapTargetConstraints,
                               onPressed: () {
                                 _queryController.clear();
                                 setState(() => _resetSearchState());
@@ -689,12 +679,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             ),
                     ),
                     IconButton(
+                      key: const Key('search_execute_button'),
                       tooltip: context.l10n.searchExecuteTooltip,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
-                      ),
+                      constraints: kMinTapTargetConstraints,
                       onPressed: () =>
                           unawaited(_executeSearch(_queryController.text)),
                       icon: const Icon(Icons.arrow_forward_rounded, size: 18),
@@ -1345,6 +1333,74 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
     return const SizedBox.shrink();
+  }
+}
+
+/// Search field background with its row of controls on top.
+///
+/// The pill stays 42 high, while [child] gets [kMinTapTarget] so that the
+/// buttons inside are not clipped to the height of the pill.
+class _SearchFieldPill extends StatelessWidget {
+  const _SearchFieldPill({required this.focused, required this.child});
+
+  static const double _pillHeight = 42;
+  static const double _borderWidth = 1;
+
+  final bool focused;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = context.kotoneTheme;
+    return SizedBox(
+      height: kMinTapTarget,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            top: (kMinTapTarget - _pillHeight) / 2,
+            bottom: (kMinTapTarget - _pillHeight) / 2,
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                key: const Key('search_field_pill'),
+                duration: AppMotion.fast,
+                curve: AppMotion.standard,
+                decoration: BoxDecoration(
+                  color: AppGlass.isLiquidGlass
+                      ? surface.fill(0.13)
+                      : (surface.isDark
+                            ? const Color(0xFF1A1A22)
+                            : surface.elevatedBg),
+                  gradient: AppGlass.isLiquidGlass && surface.isDark
+                      ? LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Colors.white.withValues(alpha: 0.20),
+                            Colors.white.withValues(alpha: 0.06),
+                          ],
+                        )
+                      : null,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    width: _borderWidth,
+                    color: surface.hairline(
+                      AppGlass.isLiquidGlass
+                          ? (focused ? 0.48 : 0.28)
+                          : (focused ? 0.28 : 0.12),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            left: _borderWidth,
+            right: _borderWidth,
+            child: child,
+          ),
+        ],
+      ),
+    );
   }
 }
 

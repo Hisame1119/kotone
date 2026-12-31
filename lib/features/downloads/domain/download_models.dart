@@ -608,6 +608,10 @@ class DownloadsState {
         if (byPriority != 0) return byPriority;
         final aRetryAt = a.task.retryAt;
         final bRetryAt = b.task.retryAt;
+        // Songs waiting for a retry let the others of their priority go first.
+        if ((aRetryAt == null) != (bRetryAt == null)) {
+          return aRetryAt == null ? -1 : 1;
+        }
         if (aRetryAt != null && bRetryAt != null) {
           final byRetryAt = aRetryAt.compareTo(bRetryAt);
           if (byRetryAt != 0) return byRetryAt;

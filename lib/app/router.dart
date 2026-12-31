@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/platform/tv_platform.dart';
+import '../core/platform/web_location.dart';
 import '../core/platform/web_runtime.dart';
 import '../features/auth/presentation/screens/ytm_webview_login_screen.dart';
 import '../features/lyrics/presentation/providers/lyrics_providers.dart';
@@ -17,6 +18,7 @@ import '../features/tv/presentation/widgets/tv_back_coordinator.dart';
 import '../features/ytm/presentation/screens/library_screen.dart';
 import '../features/ytm/presentation/screens/ytm_collection_screen.dart';
 import '../features/ytm/domain/ytm_models.dart';
+import '../features/ytm/domain/ytm_web_link.dart';
 import '../features/ytm/presentation/screens/ytm_artist_screen.dart';
 import '../features/ytm/presentation/screens/ytm_episode_screen.dart';
 import '../features/ytm/presentation/screens/ytm_podcast_show_screen.dart';
@@ -43,9 +45,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final rootNavigatorKey = ref.watch(rootNavigatorKeyProvider);
   final shellNavigatorKey = ref.watch(shellNavigatorKeyProvider);
   final isTvMode = ref.watch(isTvModeProvider);
-  final initialLocation = isTvMode
-      ? '/station'
-      : ref.read(initialStartupTabProvider).routePath;
+  final hasIncomingWebLink =
+      isWebRuntime &&
+      parseYtmWebLink(ref.read(webLocationBridgeProvider).currentUri())
+          is! YtmWebLinkNone;
+  final initialLocation = hasIncomingWebLink
+      ? '/home'
+      : (isTvMode ? '/station' : ref.read(initialStartupTabProvider).routePath);
 
   final router = GoRouter(
     navigatorKey: rootNavigatorKey,

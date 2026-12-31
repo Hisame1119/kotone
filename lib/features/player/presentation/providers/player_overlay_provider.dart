@@ -370,6 +370,8 @@ class WidePlayerMetrics {
   double get totalHeight => nonArtworkHeight + artSize;
 }
 
+enum _OverlayTarget { none, expanding, collapsing }
+
 /// ミニプレイヤーと全画面プレイヤー間のインタラクティブ開閉を管理するコントローラ。
 ///
 /// 歌詞はキューシート内のページ（[PlayerArtworkLayout.drawerLyricsPage]）に
@@ -379,6 +381,9 @@ class WidePlayerMetrics {
 class PlayerOverlayController extends ChangeNotifier {
   AnimationController? _controller;
   final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
+  _OverlayTarget _target = _OverlayTarget.none;
+  bool Function()? _drawerIsOpen;
+  VoidCallback? _closeDrawer;
   Rect? _flightSourceRect;
   double _flightSourceRadius = 8.0;
   int? _pendingDrawerTab;
@@ -389,6 +394,54 @@ class PlayerOverlayController extends ChangeNotifier {
   ValueListenable<double> get progressListenable => _progressNotifier;
 
   bool get isExpanded => progress > 0.5;
+
+  /// Whether a system back action should be handled by the full-screen player.
+  ///
+  /// Uses [_target] instead of [AnimationStatus] because
+  /// `AnimationController.animateTo(0.0)` reports [AnimationStatus.forward].
+  bool get isOpenForBack {
+    if (_target == _OverlayTarget.collapsing) return false;
+    if (_target == _OverlayTarget.expanding &&
+        (_controller?.isAnimating ?? false)) {
+      return true;
+    }
+    return isExpanded;
+  }
+
+  void registerDrawerBackHandler({
+    required bool Function() isOpen,
+    required VoidCallback close,
+  }) {
+    _drawerIsOpen = isOpen;
+    _closeDrawer = close;
+  }
+
+  void unregisterDrawerBackHandler(VoidCallback close) {
+    if (_closeDrawer == close) {
+      _drawerIsOpen = null;
+      _closeDrawer = null;
+    }
+  }
+
+  bool closeDrawerIfOpen() {
+    final isOpen = _drawerIsOpen;
+    final close = _closeDrawer;
+    if (isOpen == null || close == null || !isOpen()) return false;
+    close();
+    return true;
+  }
+
+  void resetCollapsed() {
+    final targetChanged = _target != _OverlayTarget.none;
+    _target = _OverlayTarget.none;
+    _flightSourceRect = null;
+    _pendingDrawerTab = null;
+    _pendingDrawerClose = false;
+    _controller?.value = 0.0;
+    if (targetChanged) {
+      notifyListeners();
+    }
+  }
 
   /// ライブ配信をステーションページへ回した直後の、曲用全画面を開く要求を
   /// 捨てる期限。一覧の項目は「再生 → 全画面を開く」を続けて呼ぶため、
@@ -427,6 +480,7 @@ class PlayerOverlayController extends ChangeNotifier {
     controller.removeListener(_handleProgressTick);
     controller.removeStatusListener(_handleStatusChanged);
     _controller = null;
+    _target = _OverlayTarget.none;
   }
 
   void _handleProgressTick() {
@@ -439,8 +493,11 @@ class PlayerOverlayController extends ChangeNotifier {
   void _handleStatusChanged(AnimationStatus status) {
     if (status == AnimationStatus.completed ||
         status == AnimationStatus.dismissed) {
-      if (_flightSourceRect != null) {
-        _flightSourceRect = null;
+      final targetChanged = _target != _OverlayTarget.none;
+      final rectChanged = _flightSourceRect != null;
+      _target = _OverlayTarget.none;
+      _flightSourceRect = null;
+      if (targetChanged || rectChanged) {
         notifyListeners();
       }
     }
@@ -481,14 +538,18 @@ class PlayerOverlayController extends ChangeNotifier {
       );
       _pendingDrawerClose = false;
     }
-    notifyListeners();
     final c = _controller;
-    if (c == null) return false;
+    if (c == null) {
+      notifyListeners();
+      return false;
+    }
+    _target = c.value < 1.0 ? _OverlayTarget.expanding : _OverlayTarget.none;
     c.animateTo(
       1.0,
       duration: const Duration(milliseconds: 340),
       curve: Curves.easeOutCubic,
     );
+    notifyListeners();
     return true;
   }
 
@@ -497,12 +558,18 @@ class PlayerOverlayController extends ChangeNotifier {
     _flightSourceRect = null;
     _pendingDrawerTab = null;
     _pendingDrawerClose = false;
+    final c = _controller;
+    if (c != null && c.value > 0.0) {
+      _target = _OverlayTarget.collapsing;
+      c.animateTo(
+        0.0,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _target = _OverlayTarget.none;
+    }
     notifyListeners();
-    _controller?.animateTo(
-      0.0,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
   }
 
   int? consumePendingDrawerTab() {
@@ -520,9 +587,14 @@ class PlayerOverlayController extends ChangeNotifier {
   void dragUpdate(double deltaDy, double viewportHeight) {
     final c = _controller;
     if (c == null) return;
+    final targetChanged = _target != _OverlayTarget.none;
+    _target = _OverlayTarget.none;
     _flightSourceRect = null;
     final safeHeight = math.max(viewportHeight, 1.0);
     c.value = (c.value - (deltaDy * 0.72) / safeHeight).clamp(0.0, 1.0);
+    if (targetChanged) {
+      notifyListeners();
+    }
   }
 
   /// Finishes the vertical drag. Returns true when committed to expand to full screen.
@@ -535,6 +607,7 @@ class PlayerOverlayController extends ChangeNotifier {
       FocusManager.instance.primaryFocus?.unfocus();
       final remaining = (1.0 - progress).clamp(0.15, 1.0);
       final durationMs = (260 * remaining).clamp(160, 260).round();
+      _target = progress < 1.0 ? _OverlayTarget.expanding : _OverlayTarget.none;
       c.animateTo(
         1.0,
         duration: Duration(milliseconds: durationMs),
@@ -545,12 +618,16 @@ class PlayerOverlayController extends ChangeNotifier {
       _pendingDrawerClose = false;
       final remaining = progress.clamp(0.15, 1.0);
       final durationMs = (240 * remaining).clamp(160, 240).round();
+      _target = progress > 0.0
+          ? _OverlayTarget.collapsing
+          : _OverlayTarget.none;
       c.animateTo(
         0.0,
         duration: Duration(milliseconds: durationMs),
         curve: Curves.easeOutCubic,
       );
     }
+    notifyListeners();
     return shouldExpand;
   }
 
@@ -559,6 +636,9 @@ class PlayerOverlayController extends ChangeNotifier {
     _controller?.removeListener(_handleProgressTick);
     _controller?.removeStatusListener(_handleStatusChanged);
     _controller = null;
+    _target = _OverlayTarget.none;
+    _drawerIsOpen = null;
+    _closeDrawer = null;
     _progressNotifier.dispose();
     super.dispose();
   }

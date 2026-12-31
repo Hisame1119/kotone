@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/platform/tv_platform.dart';
@@ -358,10 +359,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             tooltip: isCurrentLiked && !isCandidate
                                 ? l10n.menuUnlike
                                 : l10n.menuLike,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 40,
-                              height: 40,
-                            ),
+                            constraints: kMinTapTargetConstraints,
                             padding: EdgeInsets.zero,
                             onPressed: isCandidate
                                 ? null
@@ -386,10 +384,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             tooltip: !isCandidate && isPlaying
                                 ? l10n.commonPause
                                 : l10n.commonPlay,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 40,
-                              height: 40,
-                            ),
+                            constraints: kMinTapTargetConstraints,
                             padding: EdgeInsets.zero,
                             onPressed: isCandidate
                                 ? () => playCandidate(expand: false)

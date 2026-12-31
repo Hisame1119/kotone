@@ -41,6 +41,7 @@ import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_ove
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_providers.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/screens/full_screen_player_screen.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
+import 'package:ytm_lyrics_ios/features/station/presentation/controllers/station_controller.dart';
 import 'package:ytm_lyrics_ios/features/settings/presentation/sheet/sheet_route.dart';
 import 'package:ytm_lyrics_ios/features/translation/data/lyrics_translation_service.dart';
 import 'package:ytm_lyrics_ios/features/translation/domain/translation_models.dart';
@@ -6479,6 +6480,437 @@ void main() {
         },
       );
     }
+  });
+
+  group('Android 戻る操作の 1 段階戻り（#309）', () {
+    Future<void> pumpPhoneApp(
+      WidgetTester tester, {
+      MockAudioBackend? backend,
+      YtmApiClient? ytmClient,
+      Size size = const Size(390, 844),
+      bool resumeLifecycleBeforePump = false,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      if (resumeLifecycleBeforePump) {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+      await tester.pumpWidget(
+        _buildTestApp(
+          backend ?? MockAudioBackend(),
+          ytmClient: ytmClient ?? _RefsYtmClient(),
+        ),
+      );
+      await _pumpFrames(tester, count: 8);
+    }
+
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(tester.element(find.byType(Navigator).first));
+
+    String currentRoutePath(WidgetTester tester) =>
+        containerOf(tester)
+            .read(appRouterProvider)
+            .routerDelegate
+            .currentConfiguration
+            .last
+            .matchedLocation;
+
+    testWidgets('プレイヤーの歌詞・キュー・おすすめシート展開中に戻るとシートだけ閉じ、2 回目で格納される', (
+      tester,
+    ) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      // 1. 歌詞シート
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      // 2. キューシート
+      await tester.tap(find.byKey(const Key('player_queue_btn')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('drawer_tab_queue_btn')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('drawer_tab_queue_btn')), findsNothing);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      // 3. おすすめシート
+      await tester.tap(find.byKey(const Key('player_related_btn')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('drawer_tab_related_btn')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('drawer_tab_related_btn')), findsNothing);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+
+      // 4. シート閉じた状態での戻りでミニプレイヤーへ格納される
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(find.byKey(const ValueKey('overlay_mini_player')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('プレイヤー展開アニメーション前半の戻りは裏のタブではなくプレイヤーを格納する', (tester) async {
+      await pumpPhoneApp(tester);
+      // 曲を再生して格納し、ライブラリタブへ移動
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/library');
+
+      // プレイヤー展開を開始し、前半（progress <= 0.5）で戻る
+      final overlay = containerOf(tester).read(playerOverlayControllerProvider);
+      overlay.expand();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(overlay.progress, greaterThan(0.0));
+      expect(overlay.progress, lessThanOrEqualTo(0.5));
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(currentRoutePath(tester), '/library');
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('プレイヤー格納途中の 2 回目の戻りは飲み込まれずサブ画面・非ホームタブへ進む', (tester) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 14);
+      await _tapArtistAlbumLink(tester, 'Guest');
+      await _pumpFrames(tester, count: 14);
+      expect(currentRoutePath(tester), '/artist');
+
+      // サブ画面上でプレイヤーを再展開
+      final overlay = containerOf(tester).read(playerOverlayControllerProvider);
+      overlay.expand();
+      await _pumpFrames(tester, count: 14);
+      expect(overlay.progress, closeTo(1.0, 0.01));
+
+      // 1 回目の戻りで格納開始（短い pump でまだ progress > 0.5）
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(overlay.progress, greaterThan(0.5));
+
+      // 2 回目の戻りはプレイヤーに飲み込まれず /artist を閉じる
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('artist_name')), findsNothing);
+      expect(currentRoutePath(tester), '/home');
+
+      // ライブラリタブ上でも同様に格納途中の 2 回目でホームへ戻る
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/library');
+      overlay.expand();
+      await _pumpFrames(tester, count: 14);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(overlay.progress, greaterThan(0.5));
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(currentRoutePath(tester), '/home');
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('プレイヤー展開中のルートモーダル（歌詞設定）はプレイヤーより優先して閉じる', (tester) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 14);
+      await tester.tap(find.byKey(const Key('lyrics_more_btn')));
+      await _pumpFrames(tester, count: 8);
+      await tester.ensureVisible(
+        find.byKey(const Key('player_more_lyrics_settings')),
+      );
+      await _pumpFrames(tester, count: 4);
+      await tester.tap(find.byKey(const Key('player_more_lyrics_settings')));
+      await _pumpFrames(tester, count: 12);
+      expect(
+        find.byKey(const Key('lyrics_settings_sheet_page')),
+        findsOneWidget,
+      );
+
+      // 1 回目: ルートモーダル（歌詞設定シート）だけが閉じる
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('lyrics_settings_sheet_page')), findsNothing);
+      expect(find.byType(LyricsView), findsOneWidget);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('サブ画面上で全画面プレイヤー＋歌詞シートを開くとシート→プレイヤー→サブ画面の順に 1 段ずつ戻る', (
+      tester,
+    ) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.text('Midnight Velocity').first);
+      await _pumpFrames(tester, count: 14);
+      await _tapArtistAlbumLink(tester, 'Guest');
+      await _pumpFrames(tester, count: 14);
+      expect(currentRoutePath(tester), '/artist');
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+
+      // サブ画面上のミニプレイヤーから全画面プレイヤー＋歌詞シートを開く
+      containerOf(tester).read(playerOverlayControllerProvider).expand();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(LyricsView), findsOneWidget);
+
+      // 1 回目: 歌詞シートだけが閉じる（プレイヤー・サブ画面は残る）
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(LyricsView), findsNothing);
+      expect(find.byType(FullScreenPlayerScreen), findsOneWidget);
+      expect(currentRoutePath(tester), '/artist');
+
+      // 2 回目: 全画面プレイヤーだけが格納される（/artist は残る）
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byType(FullScreenPlayerScreen), findsNothing);
+      expect(currentRoutePath(tester), '/artist');
+      expect(find.byKey(const Key('artist_name')), findsOneWidget);
+
+      // 3 回目: サブ画面（/artist）を閉じてホームへ戻る
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(find.byKey(const Key('artist_name')), findsNothing);
+      expect(currentRoutePath(tester), '/home');
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('検索結果・入力途中からは検索スタートページへ戻り、スタートページからはホームへ戻る', (tester) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/search');
+
+      // 1. 入力途中（検索未実行・showBack == true）→ 戻るでクリア＆スタートページへ
+      await tester.tap(find.byType(TextField));
+      await _pumpFrames(tester, count: 4);
+      await tester.enterText(find.byType(TextField), 'synth');
+      await _pumpFrames(tester, count: 4);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 8);
+      expect(currentRoutePath(tester), '/search');
+      expect(find.byKey(const Key('search_back_button')), findsNothing);
+
+      // 2. 検索結果表示中 → 戻るで検索スタートページへ
+      await tester.enterText(find.byType(TextField), 'velocity');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+      expect(find.text('Midnight Velocity'), findsWidgets);
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 8);
+      expect(currentRoutePath(tester), '/search');
+      expect(find.byKey(const Key('search_back_button')), findsNothing);
+
+      // 3. 検索スタートページ → 戻るでホームへ
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/home');
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('検索結果を表示したまま他タブへ移っても裏の検索状態は誤発火せず、ライブラリからはホームへ戻る', (
+      tester,
+    ) async {
+      await pumpPhoneApp(tester);
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 10);
+      await tester.enterText(find.byType(TextField), 'velocity');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+
+      // ライブラリタブへ移動 → 戻ると裏の検索を触らずホームへ戻る
+      await tester.tap(find.byKey(const Key('nav_tab_library')));
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/library');
+
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 10);
+      expect(currentRoutePath(tester), '/home');
+
+      // 検索タブへ戻すと元の検索結果が残っている（裏でクリアされていない）
+      await tester.tap(find.byKey(const Key('nav_tab_search')));
+      await _pumpFrames(tester, count: 10);
+      expect(find.byKey(const Key('search_back_button')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('ステーション画面は 16:9 展開中なら縦表示へ、通常表示ならホームへ戻り再生を継続する', (tester) async {
+      final backend = MockAudioBackend();
+      await pumpPhoneApp(
+        tester,
+        backend: backend,
+        ytmClient: _StationYtmClient(),
+      );
+      GoRouter.of(tester.element(find.byType(HomeScreen))).go('/station');
+      await _pumpFrames(tester, count: 14);
+      expect(currentRoutePath(tester), '/station');
+      expect(
+        containerOf(tester).read(stationControllerProvider).isActive,
+        isTrue,
+      );
+
+      // 16:9 展開（概要パネル）へ入る
+      await tester.tap(find.byKey(const Key('station_rail_description_btn')));
+      await _pumpFrames(tester, count: 14);
+      expect(
+        find.byKey(const Key('station_expanded_video_frame')),
+        findsOneWidget,
+      );
+
+      // 1 回目の戻り: 縦表示へ戻る（ステーション画面のまま）
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(
+        find.byKey(const Key('station_expanded_video_frame')),
+        findsNothing,
+      );
+      expect(currentRoutePath(tester), '/station');
+
+      // 2 回目の戻り: ホームへ戻り、ステーションはミニプレイヤーで再生継続
+      await tester.binding.handlePopRoute();
+      await _pumpFrames(tester, count: 14);
+      expect(currentRoutePath(tester), '/home');
+      expect(
+        containerOf(tester).read(stationControllerProvider).isActive,
+        isTrue,
+      );
+      expect(
+        find.byKey(const ValueKey('overlay_station_mini_player')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets(
+      '予測型バック通知 SystemNavigator.setFrameworkHandlesBack が全 4 経路で正しい',
+      (tester) async {
+        final handlesBackHistory = <bool>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'SystemNavigator.setFrameworkHandlesBack') {
+              handlesBackHistory.add(call.arguments as bool);
+            }
+            return null;
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          );
+        });
+
+        await pumpPhoneApp(tester, resumeLifecycleBeforePump: true);
+
+        // 経路 4: ホーム画面で何も開いていない状態 → false
+        expect(handlesBackHistory, isNotEmpty);
+        expect(handlesBackHistory.last, isFalse);
+
+        // 曲を再生して格納しておく
+        await tester.tap(find.text('Midnight Velocity').first);
+        await _pumpFrames(tester, count: 14);
+        expect(handlesBackHistory.last, isTrue);
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(handlesBackHistory.last, isFalse);
+
+        // 経路 1: 非ホームタブ（ライブラリ）でプレイヤー展開 → 格納後も true を維持
+        await tester.tap(find.byKey(const Key('nav_tab_library')));
+        await _pumpFrames(tester, count: 10);
+        expect(handlesBackHistory.last, isTrue);
+
+        final overlay = containerOf(tester)
+            .read(playerOverlayControllerProvider);
+        overlay.expand();
+        await _pumpFrames(tester, count: 14);
+        expect(handlesBackHistory.last, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(find.byType(FullScreenPlayerScreen), findsNothing);
+        expect(currentRoutePath(tester), '/library');
+        expect(handlesBackHistory.last, isTrue);
+
+        // 経路 2: 非ホームタブでルートモーダル（設定シート）開閉後も true を維持
+        final rootContext = containerOf(tester)
+            .read(rootNavigatorKeyProvider)
+            .currentContext!;
+        unawaited(showAccountSheet(rootContext, openSettings: true));
+        await _pumpFrames(tester, count: 14);
+        expect(handlesBackHistory.last, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(currentRoutePath(tester), '/library');
+        expect(handlesBackHistory.last, isTrue);
+
+        // 経路 3: サブ画面（/artist）上でプレイヤー展開 → 格納後も true を維持
+        overlay.expand();
+        await _pumpFrames(tester, count: 14);
+        await _tapArtistAlbumLink(tester, 'Guest');
+        await _pumpFrames(tester, count: 14);
+        expect(currentRoutePath(tester), '/artist');
+        expect(handlesBackHistory.last, isTrue);
+
+        overlay.expand();
+        await _pumpFrames(tester, count: 14);
+        expect(handlesBackHistory.last, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(find.byType(FullScreenPlayerScreen), findsNothing);
+        expect(currentRoutePath(tester), '/artist');
+        expect(handlesBackHistory.last, isTrue);
+
+        // サブ画面 → ライブラリ → ホームと戻ると最終値が false に戻る
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(currentRoutePath(tester), '/library');
+        expect(handlesBackHistory.last, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await _pumpFrames(tester, count: 14);
+        expect(currentRoutePath(tester), '/home');
+        expect(handlesBackHistory.last, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   });
 }
 

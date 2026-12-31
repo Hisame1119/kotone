@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../app/tap_target.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../../l10n/locale_format.dart';
@@ -185,10 +186,7 @@ class _QueueMiniBarState extends State<QueueMiniBar> {
                         tooltip: widget.isPlaying
                             ? context.l10n.commonPause
                             : context.l10n.commonPlay,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 40,
-                          height: 40,
-                        ),
+                        constraints: kMinTapTargetConstraints,
                         padding: EdgeInsets.zero,
                         onPressed: widget.onTogglePlayPause,
                         icon: AnimatedSwitcher(
