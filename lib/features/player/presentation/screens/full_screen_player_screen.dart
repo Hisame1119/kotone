@@ -418,6 +418,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   late final VideoSurfaceLeaseNotifier _leaseNotifier;
   late final VideoFullscreenActiveNotifier _fullscreenNotifier;
   late final TvBackCoordinator _tvBackCoordinator;
+  late final PlayerOverlayController _overlayController;
+  double _drawerTargetStage = _drawerPeek;
+  bool _isClosingDrawer = false;
   bool _openingFullscreenVideo = false;
   bool _videoLeaseSyncScheduled = false;
   bool? _lastMainLeaseAcquired;
@@ -438,6 +441,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     _leaseNotifier = ref.read(videoSurfaceLeaseProvider.notifier);
     _fullscreenNotifier = ref.read(videoFullscreenActiveProvider.notifier);
     _tvBackCoordinator = ref.read(tvBackCoordinatorProvider);
+    _overlayController = ref.read(playerOverlayControllerProvider);
     _appResumed =
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
         AppLifecycleState.resumed;
@@ -466,6 +470,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
     _drawerPageController = PageController(initialPage: _pageQueue);
     _scheduleVideoSurfaceSync();
+    _overlayController.registerDrawerBackHandler(
+      isOpen: _isDrawerOpenForBack,
+      close: _closeDrawer,
+    );
     if (ref.read(isTvModeProvider)) {
       _tvBackCoordinator.registerPlayerDrawer(
         isOpen: () => _drawerController.value > 0.05,
@@ -524,8 +532,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     }
   }
 
+  bool _isDrawerOpenForBack() =>
+      !_isClosingDrawer &&
+      (_drawerTargetStage > 0.05 || _drawerController.value > 0.05);
+
   @override
   void dispose() {
+    _overlayController.unregisterDrawerBackHandler(_closeDrawer);
     _tvBackCoordinator.unregisterPlayerDrawer(_closeDrawer);
     _tvPlayPauseFocusNode.dispose();
     _tvDrawerFocusGroupNode.dispose();
@@ -1045,6 +1058,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     double travel = 600.0,
   }) {
     final resolved = target.clamp(_drawerPeek, _drawerFull);
+    _drawerTargetStage = resolved;
+    _isClosingDrawer = resolved <= 0.05;
     if (resolved < 0.99) {
       _disarmLocalHide();
     }
@@ -1053,6 +1068,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (disableAnimations) {
       _drawerController.value = resolved;
+      _isClosingDrawer = false;
       return Future<void>.value();
     }
     final done = Completer<void>();
@@ -1071,6 +1087,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final future = _drawerController.animateWith(simulation);
     future.whenComplete(() {
       if (!mounted || gen != _drawerAnimGen) return;
+      _isClosingDrawer = false;
       if ((_drawerController.value - resolved).abs() > 0.0001) {
         _drawerController.value = resolved;
       }
@@ -1667,6 +1684,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
   void _beginDrawerDrag({required bool isWide}) {
     ++_drawerAnimGen;
     final v = _drawerController.value;
+    _isClosingDrawer = false;
+    _drawerTargetStage = v;
     // peek（閉じた状態）からのドラッグで開くときは常にキュー表示にする。
     // すでに開いている状態からのドラッグではリセットしない。
     if (v <= 0.02) {
@@ -1692,16 +1711,19 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required bool isWide,
     _MobileQueueGeometry? mobileGeom,
   }) {
+    _isClosingDrawer = false;
     if (!isWide && mobileGeom != null) {
       _drawerController.value = mobileGeom.applyDeltaDy(
         _drawerController.value,
         deltaDy,
       );
+      _drawerTargetStage = _drawerController.value;
       return;
     }
     final safeTravel = math.max(travel, 1.0);
     final raw = _drawerController.value - deltaDy / safeTravel;
     _drawerController.value = raw.clamp(_drawerPeek, _drawerFull);
+    _drawerTargetStage = _drawerController.value;
   }
 
   void _endDrawerDrag(

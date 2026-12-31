@@ -66,6 +66,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   bool _warmedOnce = false;
   bool _isSyncingPage = false;
   int _pageSyncGen = 0;
+  bool Function()? _searchBackHandler;
+  bool Function()? _stationBackHandler;
   final NavBarScrollTracker _navScrollTracker = NavBarScrollTracker();
   final FocusNode _tvRailFocusGroupNode = FocusNode(
     debugLabel: 'tv_rail_group',
@@ -227,6 +229,30 @@ class _AppShellState extends ConsumerState<AppShell> {
         _focusCurrentTvRailItem();
       }
     });
+  }
+
+  void _registerSearchBackHandler(bool Function()? handler) {
+    _searchBackHandler = handler;
+  }
+
+  void _registerStationBackHandler(bool Function()? handler) {
+    _stationBackHandler = handler;
+  }
+
+  void _handleNonTvBack() {
+    if (widget.targetTabIndex == AppShell.stationTabIndex) {
+      if (_stationBackHandler?.call() == true) return;
+      _selectTab(0);
+      return;
+    }
+    if (widget.targetTabIndex == 1) {
+      if (_searchBackHandler?.call() == true) return;
+      _selectTab(0);
+      return;
+    }
+    if (widget.targetTabIndex != 0) {
+      _selectTab(0);
+    }
   }
 
   void _selectTab(int index) {
@@ -405,175 +431,191 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    return Scaffold(
-      // キーボードが出てもタブの位置は変えない（タブをキーボードの上に
-      // 乗せない）。各画面の中身は自分の Scaffold でキーボードを避ける。
-      resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification is ScrollStartNotification &&
-                    notification.dragDetails != null &&
-                    notification.metrics.axis == Axis.horizontal &&
-                    widget.targetTabIndex == 1) {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                }
-                _navScrollTracker.handle(
-                  notification,
-                  expand: () =>
-                      ref.read(appNavBarCollapsedProvider.notifier).expand(),
-                  collapse: () => ref
-                      .read(appNavBarCollapsedProvider.notifier)
-                      .setCollapsed(true),
-                );
-                return false;
-              },
-              child: PageView(
-                key: const Key('app_shell_page_view'),
-                controller: _pageController,
-                onPageChanged: (page) {
-                  if (_isSyncingPage) return;
-                  final index = AppShell.tabIndexForPage(page);
-                  _navScrollTracker.resetAccumulation();
-                  ref.read(appNavBarCollapsedProvider.notifier).expand();
-                  if (index != 1) {
+    final isOnHomeTab = widget.targetTabIndex == 0;
+    return PopScope(
+      canPop: isOnHomeTab,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !isOnHomeTab) {
+          _handleNonTvBack();
+        }
+      },
+      child: Scaffold(
+        // キーボードが出てもタブの位置は変えない（タブをキーボードの上に
+        // 乗せない）。各画面の中身は自分の Scaffold でキーボードを避ける。
+        resizeToAvoidBottomInset: false,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification is ScrollStartNotification &&
+                      notification.dragDetails != null &&
+                      notification.metrics.axis == Axis.horizontal &&
+                      widget.targetTabIndex == 1) {
                     FocusManager.instance.primaryFocus?.unfocus();
                   }
-                  if (index != widget.targetTabIndex &&
-                      index >= AppShell.stationTabIndex &&
-                      index < _tabPaths.length) {
-                    context.go(_pathForTab(index));
-                  }
+                  _navScrollTracker.handle(
+                    notification,
+                    expand: () =>
+                        ref.read(appNavBarCollapsedProvider.notifier).expand(),
+                    collapse: () => ref
+                        .read(appNavBarCollapsedProvider.notifier)
+                        .setCollapsed(true),
+                  );
+                  return false;
                 },
-                children: [
-                  AppMessageInsets(
-                    margin: kDefaultAppMessageMargin,
-                    child: _KeepAliveTab(
-                      child: StationScreen(
-                        isPageVisible:
-                            widget.targetTabIndex == AppShell.stationTabIndex,
-                      ),
-                    ),
-                  ),
-                  AppMessageInsets(
-                    margin: appMainTabMessageMargin(
-                      miniPlayerCount: miniPlayerCount,
-                      navCollapsed: navCollapsed,
-                    ),
-                    child: const _KeepAliveTab(child: HomeScreen()),
-                  ),
-                  AppMessageInsets(
-                    margin: appMainTabMessageMargin(
-                      miniPlayerCount: miniPlayerCount,
-                      navCollapsed: navCollapsed,
-                    ),
-                    child: const _KeepAliveTab(child: SearchScreen()),
-                  ),
-                  AppMessageInsets(
-                    margin: appMainTabMessageMargin(
-                      miniPlayerCount: miniPlayerCount,
-                      navCollapsed: navCollapsed,
-                    ),
-                    child: const _KeepAliveTab(child: LibraryScreen()),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          AnimatedPositioned(
-            duration: AppMotion.page,
-            curve: AppMotion.standard,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height:
-                safePadding.bottom +
-                appBottomChromeHeight(
-                  miniPlayerCount: miniPlayerCount,
-                  navCollapsed: navCollapsed,
-                ),
-            child: IgnorePointer(
-              child: _TabsChromeVisibility(
-                pageController: _pageController,
-                initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        surface.scaffoldBg.withValues(alpha: 0.0),
-                        surface.navGradientMid,
-                        surface.navGradientEnd,
-                      ],
-                      stops: const [0.0, 0.55, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom:
-                safePadding.bottom +
-                PlayerArtworkLayout.floatingNavBottomMargin,
-            child: ValueListenableBuilder<double>(
-              valueListenable: overlay.progressListenable,
-              builder: (context, progress, _) {
-                final dismiss = (1.0 - progress).clamp(0.0, 1.0);
-                if (hasTrack && dismiss <= 0.01) {
-                  return const SizedBox.shrink();
-                }
-                final double slideY;
-                final double opacity;
-                if (!hasTrack) {
-                  slideY = 0.0;
-                  opacity = 1.0;
-                } else if (dismiss <= 0.25) {
-                  final k = dismiss / 0.25;
-                  slideY = lerpDouble(60.0, 50.0, k)!;
-                  opacity = lerpDouble(0.0, 0.2, k)!;
-                } else {
-                  final k = (dismiss - 0.25) / 0.75;
-                  slideY = lerpDouble(50.0, 0.0, k)!;
-                  final opK = ((dismiss - 0.25) / 0.45).clamp(0.0, 1.0);
-                  opacity = lerpDouble(0.2, 1.0, opK)!;
-                }
-                final navBar = FloatingGlassNavBar(
-                  pageController: _pageController,
-                  leadingPageCount: AppShell.leadingPageCount,
-                  selectedIndex: selectedIndex,
-                  lowPowerMode: lowPowerMode,
-                  enableBlur: opacity >= 0.99,
-                  collapsed: navCollapsed,
-                  onSelectTab: _selectTab,
-                  onExpand: () {
+                child: PageView(
+                  key: const Key('app_shell_page_view'),
+                  controller: _pageController,
+                  onPageChanged: (page) {
+                    if (_isSyncingPage) return;
+                    final index = AppShell.tabIndexForPage(page);
                     _navScrollTracker.resetAccumulation();
                     ref.read(appNavBarCollapsedProvider.notifier).expand();
+                    if (index != 1) {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    }
+                    if (index != widget.targetTabIndex &&
+                        index >= AppShell.stationTabIndex &&
+                        index < _tabPaths.length) {
+                      context.go(_pathForTab(index));
+                    }
                   },
-                );
-                return _TabsChromeVisibility(
+                  children: [
+                    AppMessageInsets(
+                      margin: kDefaultAppMessageMargin,
+                      child: _KeepAliveTab(
+                        child: StationScreen(
+                          isPageVisible:
+                              widget.targetTabIndex == AppShell.stationTabIndex,
+                          onRegisterBackHandler: _registerStationBackHandler,
+                        ),
+                      ),
+                    ),
+                    AppMessageInsets(
+                      margin: appMainTabMessageMargin(
+                        miniPlayerCount: miniPlayerCount,
+                        navCollapsed: navCollapsed,
+                      ),
+                      child: const _KeepAliveTab(child: HomeScreen()),
+                    ),
+                    AppMessageInsets(
+                      margin: appMainTabMessageMargin(
+                        miniPlayerCount: miniPlayerCount,
+                        navCollapsed: navCollapsed,
+                      ),
+                      child: _KeepAliveTab(
+                        child: SearchScreen(
+                          onRegisterBackHandler: _registerSearchBackHandler,
+                        ),
+                      ),
+                    ),
+                    AppMessageInsets(
+                      margin: appMainTabMessageMargin(
+                        miniPlayerCount: miniPlayerCount,
+                        navCollapsed: navCollapsed,
+                      ),
+                      child: const _KeepAliveTab(child: LibraryScreen()),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedPositioned(
+              duration: AppMotion.page,
+              curve: AppMotion.standard,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height:
+                  safePadding.bottom +
+                  appBottomChromeHeight(
+                    miniPlayerCount: miniPlayerCount,
+                    navCollapsed: navCollapsed,
+                  ),
+              child: IgnorePointer(
+                child: _TabsChromeVisibility(
                   pageController: _pageController,
                   initialPage: AppShell.pageIndexForTab(widget.targetTabIndex),
-                  child: IgnorePointer(
-                    ignoring: hasTrack && progress > 0.15,
-                    child: Opacity(
-                      opacity: opacity,
-                      child: Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: navBar,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          surface.scaffoldBg.withValues(alpha: 0.0),
+                          surface.navGradientMid,
+                          surface.navGradientEnd,
+                        ],
+                        stops: const [0.0, 0.55, 1.0],
                       ),
                     ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
-          ),
-        ],
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom:
+                  safePadding.bottom +
+                  PlayerArtworkLayout.floatingNavBottomMargin,
+              child: ValueListenableBuilder<double>(
+                valueListenable: overlay.progressListenable,
+                builder: (context, progress, _) {
+                  final dismiss = (1.0 - progress).clamp(0.0, 1.0);
+                  if (hasTrack && dismiss <= 0.01) {
+                    return const SizedBox.shrink();
+                  }
+                  final double slideY;
+                  final double opacity;
+                  if (!hasTrack) {
+                    slideY = 0.0;
+                    opacity = 1.0;
+                  } else if (dismiss <= 0.25) {
+                    final k = dismiss / 0.25;
+                    slideY = lerpDouble(60.0, 50.0, k)!;
+                    opacity = lerpDouble(0.0, 0.2, k)!;
+                  } else {
+                    final k = (dismiss - 0.25) / 0.75;
+                    slideY = lerpDouble(50.0, 0.0, k)!;
+                    final opK = ((dismiss - 0.25) / 0.45).clamp(0.0, 1.0);
+                    opacity = lerpDouble(0.2, 1.0, opK)!;
+                  }
+                  final navBar = FloatingGlassNavBar(
+                    pageController: _pageController,
+                    leadingPageCount: AppShell.leadingPageCount,
+                    selectedIndex: selectedIndex,
+                    lowPowerMode: lowPowerMode,
+                    enableBlur: opacity >= 0.99,
+                    collapsed: navCollapsed,
+                    onSelectTab: _selectTab,
+                    onExpand: () {
+                      _navScrollTracker.resetAccumulation();
+                      ref.read(appNavBarCollapsedProvider.notifier).expand();
+                    },
+                  );
+                  return _TabsChromeVisibility(
+                    pageController: _pageController,
+                    initialPage: AppShell.pageIndexForTab(
+                      widget.targetTabIndex,
+                    ),
+                    child: IgnorePointer(
+                      ignoring: hasTrack && progress > 0.15,
+                      child: Opacity(
+                        opacity: opacity,
+                        child: Transform.translate(
+                          offset: Offset(0, slideY),
+                          child: navBar,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
