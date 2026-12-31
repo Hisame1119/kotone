@@ -8,7 +8,7 @@
 
 #define AppName "Kotone"
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #define AppExe "kotone.exe"
 #define IssuesUrl "https://github.com/Hisame1119/kotone/issues"

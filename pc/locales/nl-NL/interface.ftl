@@ -37,6 +37,7 @@ ui-add-queue = Toevoegen aan wachtrij
 ui-remove-queue = Uit wachtrij verwijderen
 ui-add-playlist = Toevoegen aan afspeellijst
 ui-remove-playlist = Uit afspeellijst verwijderen
+ui-remove-history = Uit geschiedenis verwijderen
 ui-save-library = Opslaan in bibliotheek
 ui-remove-library = Uit bibliotheek verwijderen
 ui-like = Vind ik leuk

@@ -330,7 +330,10 @@
   "playerLyricsReported": "Informe enviado",
   "playerLyricsTrackSection": "Esta canción",
   "playerLyricsTrackOffsetTitle": "Ajuste de sincronización de esta canción",
+  "playerLyricsOffsetModeSong": "Ajustando: Canción",
+  "playerLyricsOffsetModeVideo": "Ajustando: Video",
   "playerLyricsOffsetSummary": "General {global} ms + esta canción {track} ms = total {total} ms",
+  "playerLyricsVideoOffsetSummary": "General {global} ms + este video {track} ms = total {total} ms",
   "playerLyricsSourceDetail": "Fuente: {source} ({sync})",
   "playerLyricsFromCache": "Caché del dispositivo",
   "playerLyricsFromOnline": "Obtenida en línea",
@@ -921,5 +924,7 @@
   "settingsSmartDownloadsWifiOnlyTitle": "Descargar solo por Wi-Fi",
   "settingsSmartDownloadsWifiOnlySubtitle": "Se aplica solo a las descargas inteligentes. Las descargas manuales no tienen restricciones.",
   "downloadsQueueSmartWaitingWifi": "{count, plural, one{Descargas inteligentes: {count} canción esperando conexión Wi-Fi} many{Descargas inteligentes: {count} canciones esperando conexión Wi-Fi} other{Descargas inteligentes: {count} canciones esperando conexión Wi-Fi}}",
-  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Descargas inteligentes: {count} canción esperando conexión a internet} many{Descargas inteligentes: {count} canciones esperando conexión a internet} other{Descargas inteligentes: {count} canciones esperando conexión a internet}}"
+  "downloadsQueueSmartWaitingOffline": "{count, plural, one{Descargas inteligentes: {count} canción esperando conexión a internet} many{Descargas inteligentes: {count} canciones esperando conexión a internet} other{Descargas inteligentes: {count} canciones esperando conexión a internet}}",
+  "explicitBadgeLabel": "Explícito",
+  "searchLoadMore": "Cargar más"
 }

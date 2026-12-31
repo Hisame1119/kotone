@@ -9,6 +9,7 @@ status-keeping-awake = 正在播放音乐
 status-removed-queue = 已从队列中删除
 status-cleared-queue = 队列已清除
 status-removed-playlist = 已从播放列表中删除
+status-removed-history = 已从播放记录中删除
 status-not-added-duplicates =
     { $count ->
        *[other] 未添加：已在 “{ $title }” 中

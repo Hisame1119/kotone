@@ -39,6 +39,7 @@ ui-add-queue = הוספה לתור
 ui-remove-queue = הסרה מהתור
 ui-add-playlist = הוספה לפלייליסט
 ui-remove-playlist = הסרה מהפלייליסט
+ui-remove-history = הסרה מההיסטוריה
 ui-save-library = שמירה בספרייה
 ui-remove-library = הסרה מהספרייה
 ui-like = לייק

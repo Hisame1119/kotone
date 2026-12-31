@@ -52,6 +52,7 @@ import '../../../ytm/presentation/widgets/ytm_shelf_section.dart';
 import '../../../ytm/presentation/widgets/ytm_track_tile.dart';
 import '../../../settings/presentation/providers/appearance_provider.dart';
 import '../../../settings/presentation/providers/autoplay_provider.dart';
+import '../../../settings/presentation/providers/general_settings_provider.dart';
 import '../../../settings/presentation/providers/playback_speed_provider.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/providers/video_quality_provider.dart';
@@ -732,6 +733,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       _drawerTabIndex == _pageLyrics && _drawerController.value >= 0.48;
 
   bool get _isAmbientClockActive =>
+      AmbientBackgroundWidget.hasSteadyMotion &&
       !_effectiveLowPower &&
       !widget.hideActiveArtwork &&
       _drawerController.value < 0.95 &&
@@ -5277,7 +5279,9 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               document: doc,
               positionMsListenable: positionNotifier,
               offsetMs:
-                  settings.effectiveOffsetMs +
+                  settings.effectiveOffsetMsFor(
+                    video: playerState.usesVideoLyricsTiming,
+                  ) +
                   playerState.activeVideoLyricsOffsetMs,
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
@@ -6060,13 +6064,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     required EdgeInsets safePadding,
     double extraBottomInset = 0.0,
   }) {
+    final relatedShelves = filterExplicitShelves(
+      playerState.relatedShelves,
+      hideExplicit: ref.watch(hideExplicitProvider),
+    );
     final Widget content;
     if (playerState.isLoadingRelated) {
       content = const Center(
         key: ValueKey('related_loading'),
         child: CircularProgressIndicator(),
       );
-    } else if (playerState.relatedShelves.isEmpty) {
+    } else if (relatedShelves.isEmpty) {
       content = Center(
         key: const ValueKey('related_empty'),
         child: Text(
@@ -6076,19 +6084,17 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       );
     } else {
       content = ListView.builder(
-        key: ValueKey<String>(
-          'related_data_${playerState.relatedShelves.length}',
-        ),
+        key: ValueKey<String>('related_data_${relatedShelves.length}'),
         padding: EdgeInsets.only(
           bottom: math.max(24.0, safePadding.bottom + 12.0) + extraBottomInset,
         ),
-        itemCount: playerState.relatedShelves.length,
+        itemCount: relatedShelves.length,
         itemBuilder: (context, index) {
           return StaggeredFadeSlide(
             index: index.clamp(0, 5),
             beginOffset: const Offset(0, 0.04),
             child: YtmShelfSection(
-              shelf: playerState.relatedShelves[index],
+              shelf: relatedShelves[index],
               openPlayerOnPlay: false,
               onTrackPlayed: _closeDrawer,
               titleOverride: context.l10n.playerRelatedTracks,
@@ -7307,6 +7313,12 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
     final playerState = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final outcome = playerState.lyricsOutcome;
+    final isVideoTiming = playerState.usesVideoLyricsTiming;
+    final showTimingMode = playerState.hasSeparateVideoLyricsTiming;
+    final trackOffsetMs = settings.trackOffsetMsFor(video: isVideoTiming);
+    final effectiveOffsetMs = settings.effectiveOffsetMsFor(
+      video: isVideoTiming,
+    );
     String signed(int ms) => isolateOffsetText(context, formatSignedOffset(ms));
 
     return LyricsSettingsPage(
@@ -7336,21 +7348,49 @@ class _LyricsSettingsRootPage extends ConsumerWidget {
             LyricsOffsetControl(
               keyPrefix: 'lyrics_offset',
               title: l10n.playerLyricsTrackOffsetTitle,
-              valueMs: settings.offsetMs,
+              modeLabel: showTimingMode
+                  ? (isVideoTiming
+                        ? l10n.playerLyricsOffsetModeVideo
+                        : l10n.playerLyricsOffsetModeSong)
+                  : null,
+              modeIcon: showTimingMode
+                  ? (isVideoTiming
+                        ? Icons.smart_display_rounded
+                        : Icons.headphones_rounded)
+                  : null,
+              valueMs: trackOffsetMs,
               sliderMinMs: LyricsSettingsState.minTrackOffsetSliderMs,
               sliderMaxMs: LyricsSettingsState.maxTrackOffsetSliderMs,
               minMs: LyricsSettingsState.minTrackOffsetMs,
               maxMs: LyricsSettingsState.maxTrackOffsetMs,
-              onChanged: (ms) => unawaited(notifier.setOffsetMs(ms)),
-              onAdjust: (delta) => unawaited(notifier.adjustOffsetMs(delta)),
-              onReset: () => unawaited(notifier.resetOffsetMs()),
+              onChanged: (ms) => unawaited(
+                isVideoTiming
+                    ? notifier.setVideoOffsetMs(ms)
+                    : notifier.setOffsetMs(ms),
+              ),
+              onAdjust: (delta) => unawaited(
+                isVideoTiming
+                    ? notifier.adjustVideoOffsetMs(delta)
+                    : notifier.adjustOffsetMs(delta),
+              ),
+              onReset: () => unawaited(
+                isVideoTiming
+                    ? notifier.resetVideoOffsetMs()
+                    : notifier.resetOffsetMs(),
+              ),
               summary: settings.globalOffsetMs == 0
                   ? null
-                  : l10n.playerLyricsOffsetSummary(
-                      signed(settings.globalOffsetMs),
-                      signed(settings.offsetMs),
-                      signed(settings.effectiveOffsetMs),
-                    ),
+                  : (isVideoTiming
+                        ? l10n.playerLyricsVideoOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )
+                        : l10n.playerLyricsOffsetSummary(
+                            signed(settings.globalOffsetMs),
+                            signed(trackOffsetMs),
+                            signed(effectiveOffsetMs),
+                          )),
             ),
             if (outcome != null)
               Padding(

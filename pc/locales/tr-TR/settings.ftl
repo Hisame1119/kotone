@@ -163,7 +163,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Hız ve efektler
-settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. ytm-rs her başladığında normale döner.
+settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. Kotone her başladığında normale döner.
 settings-speed = Hız
 settings-keep-pitch = Perdeyi koru
 settings-keep-pitch-desc = Daha tiz veya daha pes olmadan hızlanır ya da yavaşlar. Kapalıyken perde hıza göre değişir, plak gibi.
@@ -332,9 +332,6 @@ settings-app-icon-named = Uygulama simgesi: { $name }
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
-# After "Last.fm: ", when signing in wasn't allowed on that page in time.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 
 ## Language
 
@@ -378,7 +375,7 @@ settings-song-notifications-unavailable = Yüklü uygulamaya ihtiyaç var: Windo
 settings-song-notifications = Şarkı bildirimleri
 settings-close-to-tray-restart-desc = Wayland'de pencere yalnızca tepside gizlenebilir ve yeniden başlatmanın ardından geri gelebilir. O zamana kadar × onu en aza indirir.
 settings-title-bar = Başlık çubuğu
-settings-title-bar-desc = Pencerenin başlık çubuğunu ve düğmelerini kim çizer? Otomatik, masaüstünün hiçbir şey çekmediği ytm-rs'leri kullanır (Wayland'de GNOME).
+settings-title-bar-desc = Pencerenin başlık çubuğunu ve düğmelerini kim çizer? Otomatik, masaüstünün hiçbir şey çekmediği Kotone'ninkini kullanır (Wayland'de GNOME).
 settings-title-bar-restart-desc = Başlık çubuğu bir sonraki başlangıçtan itibaren değişir.
 settings-collapse-sidebar = Kenar çubuğunu daralt
 settings-collapse-sidebar-desc = Dar pencereler için yalnızca kenar çubuğundaki simgeleri göster. Üstteki menü düğmesi de aynısını yapar.
@@ -433,11 +430,11 @@ settings-proxy = Vekil
 settings-proxy-use-system = Windows ayarlarını kullan
 settings-proxy-use-system-system = Sistem ayarlarını kullan
 settings-proxy-off = Proxy yok
-settings-proxy-desc = ytm-rs'nin getirdiği her şeyi bir proxy aracılığıyla gönderin: şarkılar, şarkı sözleri, oturum açma ve birlikte dinleme.
+settings-proxy-desc = Kotone'nin getirdiği her şeyi bir proxy aracılığıyla gönderin: şarkılar, şarkı sözleri, oturum açma ve birlikte dinleme.
 settings-proxy-windows-uses = Windows, { $proxy }'yi kullanacak şekilde ayarlandı.
-settings-proxy-windows-none = Windows proxy kullanacak şekilde ayarlanmadığından ytm-rs doğrudan bağlanır.
+settings-proxy-windows-none = Windows proxy kullanacak şekilde ayarlanmadığından Kotone doğrudan bağlanır.
 settings-proxy-environment-sets = Ortam { $proxy }'yi ayarlar.
-settings-proxy-environment-none = HTTPS_PROXY veya ALL_PROXY ayarlanmadığından ytm-rs doğrudan bağlanır.
+settings-proxy-environment-none = HTTPS_PROXY veya ALL_PROXY ayarlanmadığından Kotone doğrudan bağlanır.
 settings-windows-proxy = Windows proxy
 settings-system-proxy = Sistem proxy'si
 settings-proxy-address = Proxy adresi
@@ -512,7 +509,7 @@ settings-updates-dev-build = Güncellemeler yalnızca yüklü veya taşınabilir
 settings-checking-for-updates = Güncellemeler kontrol ediliyor…
 settings-up-to-date = En son sürümdesiniz ({ $version }).
 settings-update-downloading = { $version } indiriliyor… { $percent }%
-settings-update-ready = { $version } Sürümü hazır. ytm-rs'yi kapattığınızda yüklenir.
+settings-update-ready = { $version } Sürümü hazır. Kotone'yi kapattığınızda yüklenir.
 settings-update-available = { $version } Sürümü çıktı. { $step }
 settings-update-failed = Güncellemeler kontrol edilemedi: { $error }
 settings-update-rate-limited = GitHub ağınızdaki güncelleme denetimlerini sınırlıyor. { $minutes } dakika sonra yeniden deneyin.
@@ -528,7 +525,7 @@ settings-restart-to-update = Güncellemek için yeniden başlatın
 settings-download = İndir
 settings-check-now = Şimdi kontrol et
 settings-another-copy = Başka bir kopya
-settings-another-copy-desc = ytm-rs ayrıca { $kind }'den yüklenir. Bu kopyayı kaldırmak için { $cmd } komutunu çalıştırın
+settings-another-copy-desc = Kotone ayrıca { $kind }'den yüklenir. Bu kopyayı kaldırmak için { $cmd } komutunu çalıştırın
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb paketi
 settings-another-copy-arch = Arch paketi
@@ -543,7 +540,7 @@ settings-copy = Kopyala
 settings-copy-version-tip = Sürümü kopyalamak için çift tıklayın
 settings-version-copied = Sürüm kopyalandı
 settings-log-files = Günlük dosyaları
-settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun ytm-rs.log ve önceki oturumun ytm-rs.prev.log dosyaları.
+settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun kotone.log ve önceki oturumun kotone.prev.log dosyaları.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Kotone’un görünümü, Better Lyrics tema mağazasındaki Dynamic Background temasına (chengggit) dayanır
 settings-background = Arkaplan

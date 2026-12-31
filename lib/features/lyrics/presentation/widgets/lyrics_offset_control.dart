@@ -36,6 +36,8 @@ class LyricsOffsetControl extends StatelessWidget {
     required this.onChanged,
     required this.onAdjust,
     required this.onReset,
+    this.modeLabel,
+    this.modeIcon,
     this.summary,
   });
 
@@ -60,6 +62,10 @@ class LyricsOffsetControl extends StatelessWidget {
   final ValueChanged<int> onAdjust;
   final VoidCallback onReset;
 
+  /// Optional indicator showing which mode (Song / Video) is being adjusted.
+  final String? modeLabel;
+  final IconData? modeIcon;
+
   /// Optional "global + this track = total" line.
   final String? summary;
 
@@ -72,6 +78,8 @@ class LyricsOffsetControl extends StatelessWidget {
     final surface = context.kotoneTheme;
     final sliderMs = valueMs.clamp(sliderMinMs, sliderMaxMs);
     final isOutsideSlider = sliderMs != valueMs;
+    final modeLabel = this.modeLabel;
+    final modeIcon = this.modeIcon;
     final summary = this.summary;
     final noteStyle = TextStyle(fontSize: 12, color: surface.fg(0.58));
 
@@ -109,6 +117,32 @@ class LyricsOffsetControl extends StatelessWidget {
               _buildReset(l10n.settingsLyricsOffsetReset),
             ],
           ),
+          if (modeLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (modeIcon != null) ...[
+                    ExcludeSemantics(
+                      child: Icon(modeIcon, size: 14, color: surface.fg(0.76)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      modeLabel,
+                      key: Key('${keyPrefix}_mode'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: surface.fg(0.76),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Text(
             l10n.lyricsOffsetDirectionHint,
             key: Key('${keyPrefix}_hint'),
@@ -169,11 +203,15 @@ class LyricsOffsetControl extends StatelessWidget {
 
   Widget _buildReset(String label) {
     final onPressed = valueMs == 0 ? null : onReset;
+    final modeLabel = this.modeLabel;
+    final semanticLabel = modeLabel == null
+        ? '$title\n$label'
+        : '$title\n$modeLabel\n$label';
     return Semantics(
       container: true,
       button: true,
       enabled: onPressed != null,
-      label: '$title\n$label',
+      label: semanticLabel,
       onTap: onPressed,
       excludeSemantics: true,
       child: IconButton(

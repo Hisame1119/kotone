@@ -1102,6 +1102,8 @@ class PlayerController extends Notifier<PlayerQueueState> {
     });
     ref.listen(playbackHistoryProvider, (_, enabled) {
       if (!enabled) _dropHistorySession();
+      // The order depends on the setting, and its saved value loads late.
+      _applyMergedRecent();
     });
     ref.listen(autoplayProvider, (_, _) => _scheduleAutoplaySync());
     // ダウンロード記録の追加・削除・補完で、最近再生の尺を掃除し直す。
@@ -5548,9 +5550,10 @@ class PlayerController extends Notifier<PlayerQueueState> {
   }) async {
     _lyricsTargetVideoId = track.videoId;
     try {
+      final offsetKey = (state.canonicalCurrentTrack ?? track).videoId;
       await ref
           .read(lyricsSettingsProvider.notifier)
-          .loadOffsetForTrack(track.videoId);
+          .loadOffsetForTrack(offsetKey);
       final outcome = await _fetchLyrics(
         track,
         forceRefresh: forceRefresh,
@@ -7597,6 +7600,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
     playedAtMs: _recentPlayedAtMs,
     remote: _remoteHistory,
     remoteFetchedAtMs: _remoteHistoryFetchedAtMs,
+    recordingEnabled: ref.read(playbackHistoryProvider),
     nowMs: clock().millisecondsSinceEpoch,
   );
 

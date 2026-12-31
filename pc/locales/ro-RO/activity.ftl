@@ -9,6 +9,7 @@ status-keeping-awake = Se redă muzică
 status-removed-queue = S-a eliminat din lista de redare
 status-cleared-queue = Lista de redare a fost golită
 status-removed-playlist = S-a eliminat din playlist
+status-removed-history = S-a eliminat din istoric
 status-not-added-duplicates = { $count ->
     [one] Piesa este deja în „{ $title }”, așa că nu a fost adăugată
     [few] Nu s-a adăugat nimic. Unele piese sunt deja în „{ $title }”

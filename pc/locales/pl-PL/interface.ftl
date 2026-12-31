@@ -37,6 +37,7 @@ ui-add-queue = Dodaj do kolejki
 ui-remove-queue = Usuń z kolejki
 ui-add-playlist = Dodaj do playlisty
 ui-remove-playlist = Usuń z playlisty
+ui-remove-history = Usuń z historii
 ui-save-library = Zapisz w bibliotece
 ui-remove-library = Usuń z biblioteki
 ui-like = Polub

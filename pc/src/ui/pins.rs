@@ -365,6 +365,15 @@ impl App {
         }
     }
 
+    /// Whether the song `video_id` is pinned on Quick access / Listen again.
+    pub(super) fn is_pinned_song(&self, video_id: &str) -> bool {
+        if self.pin_scope_ready() {
+            self.pins.is_pinned(&format!("v:{video_id}"))
+        } else {
+            crate::ytm::pin_token_state(&Target::Song(Track { id: video_id.to_owned(), ..Default::default() })).pinned == Some(true)
+        }
+    }
+
     /// Settle on `scope` (or unsettle, with `None`), with the account
     /// `epoch` it was settled in kept as its pair for pin sends (see
     /// `pin_scope_epoch`): the previous scope's pins leave the screen at

@@ -930,31 +930,76 @@ class YtmInnerTubeParser {
   }
 
   /// `search` レスポンスから楽曲・アルバム・プレイリスト一覧を抽出する。
-  static List<YtmTrack> parseSearchResults(Map<String, dynamic> json) {
-    final sections = _extractSearchSections(json);
-    final results = <YtmTrack>[];
+  static List<YtmTrack> parseSearchResults(Map<String, dynamic> json) =>
+      parseSearchPage(json).items;
 
-    for (final section in sections) {
-      final map = _asMap(section);
-      if (map == null) continue;
-      // 「すべて」の一番上の結果（アーティスト・アルバム・曲のカード）
-      final card = _asMap(map['musicCardShelfRenderer']);
-      if (card != null) {
-        final top = _parseTopResultCard(card);
-        if (top != null) results.add(top);
-        results.addAll(_parseShelfItems(card['contents']));
-        continue;
+  /// Parses one `search` response page (initial or continuation) into items
+  /// and an optional next-page continuation token.
+  ///
+  /// When [allowShelfContinuation] is false (used for the multi-shelf
+  /// `YtmSearchFilter.all` overview), per-shelf `musicShelfRenderer`
+  /// continuations are ignored and only section-list continuations are read.
+  static YtmSearchPage parseSearchPage(
+    Map<String, dynamic> json, {
+    bool allowShelfContinuation = true,
+  }) {
+    final results = <YtmTrack>[];
+    String? continuation;
+
+    final musicShelfCont = _asMap(
+      _asMap(json['continuationContents'])?['musicShelfContinuation'],
+    );
+    if (musicShelfCont != null) {
+      results.addAll(_parseShelfItems(musicShelfCont['contents']));
+      continuation =
+          _continuationTokenFromItems(musicShelfCont['contents']) ??
+          _legacyContinuationToken(musicShelfCont['continuations']);
+    } else {
+      final sections = _extractSearchSections(json);
+      String? sectionContinuation;
+      for (final section in sections) {
+        final map = _asMap(section);
+        if (map == null) continue;
+        // 「すべて」の一番上の結果（アーティスト・アルバム・曲のカード）
+        final card = _asMap(map['musicCardShelfRenderer']);
+        if (card != null) {
+          final top = _parseTopResultCard(card);
+          if (top != null) results.add(top);
+          results.addAll(_parseShelfItems(card['contents']));
+          continue;
+        }
+        final shelf = _asMap(map['musicShelfRenderer']);
+        if (shelf != null) {
+          results.addAll(_parseShelfItems(shelf['contents']));
+          if (allowShelfContinuation) {
+            continuation ??=
+                _continuationTokenFromItems(shelf['contents']) ??
+                _legacyContinuationToken(shelf['continuations']);
+          }
+          continue;
+        }
+        final listItem = _asMap(map['musicResponsiveListItemRenderer']);
+        if (listItem != null) {
+          final parsed = _parseResponsiveListItem(listItem);
+          if (parsed != null) results.add(parsed);
+          continue;
+        }
+        sectionContinuation ??= _continuationTokenFromItems([map]);
       }
-      final shelf = _asMap(map['musicShelfRenderer']);
-      if (shelf == null) continue;
-      results.addAll(_parseShelfItems(shelf['contents']));
+      continuation ??=
+          sectionContinuation ??
+          _legacyContinuationToken(
+            _extractSearchSectionList(json)?['continuations'],
+          ) ??
+          extractContinuationToken(json);
     }
 
     final seen = <String>{};
-    return [
+    final deduped = [
       for (final r in results)
         if (seen.add(r.isCollection ? 'b:${r.browseId}' : 'v:${r.videoId}')) r,
     ];
+    return YtmSearchPage(items: deduped, continuation: continuation);
   }
 
   static YtmTrack? _parseTopResultCard(Map<String, dynamic> card) {
@@ -1865,7 +1910,9 @@ class YtmInnerTubeParser {
     return null;
   }
 
-  static List<dynamic> _extractSearchSections(Map<String, dynamic> json) {
+  static Map<String, dynamic>? _extractSearchSectionList(
+    Map<String, dynamic> json,
+  ) {
     final contents = _asMap(json['contents']);
     final tabbed = _asMap(contents?['tabbedSearchResultsRenderer']);
     if (tabbed != null) {
@@ -1878,7 +1925,7 @@ class YtmInnerTubeParser {
         );
         final items = _asList(sectionList?['contents']);
         if (items.isNotEmpty && (isSelected || tabsCountIsOne(tabbed))) {
-          return items;
+          return sectionList;
         }
       }
       for (final tab in _asList(tabbed['tabs'])) {
@@ -1887,10 +1934,16 @@ class YtmInnerTubeParser {
           _asMap(tabRenderer?['content'])?['sectionListRenderer'],
         );
         final items = _asList(sectionList?['contents']);
-        if (items.isNotEmpty) return items;
+        if (items.isNotEmpty) return sectionList;
       }
     }
+    return _extractSectionList(json);
+  }
 
+  static List<dynamic> _extractSearchSections(Map<String, dynamic> json) {
+    final sectionList = _extractSearchSectionList(json);
+    final items = _asList(sectionList?['contents']);
+    if (items.isNotEmpty) return items;
     return _extractSectionContents(json);
   }
 
