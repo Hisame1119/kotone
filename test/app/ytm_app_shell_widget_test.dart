@@ -4993,6 +4993,38 @@ void main() {
       );
       expect(short.artSize, 96);
       expect(short.needsScroll, isTrue);
+
+      final ipad = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1590, 1192),
+        safePadding: EdgeInsets.zero,
+      );
+      expect(ipad.videoFrameSize.width, closeTo(960, 0.5));
+      expect(ipad.videoFrameSize.height, closeTo(540, 0.5));
+      final pv = phone.videoFrameSize;
+      expect(pv.width / pv.height, closeTo(16 / 9, 0.01));
+      expect(phone.nonArtworkHeight + pv.height, lessThanOrEqualTo(412));
+      const hinge = Rect.fromLTWH(540, 0, 34, 720);
+      final hinged = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1114, 720),
+        safePadding: EdgeInsets.zero,
+        hinge: hinge,
+      );
+      final hv = hinged.videoFrameSize;
+      expect(hv.width, lessThanOrEqualTo(hinge.left - 48));
+      final wr = PlayerArtworkLayout.computeExpandedArtworkRect(
+        viewportSize: const Size(1114, 720),
+        safePadding: EdgeInsets.zero,
+        layoutClass: AppLayoutClass.wide,
+        hinge: hinge,
+        wideVideo: true,
+      );
+      expect(wr.width, closeTo(hv.width, 0.1));
+      expect(wr.center.dx, closeTo(hinge.left / 2, 0.1));
+      final expectedY =
+          PlayerArtworkLayout.artworkHeaderHeight +
+          hinged.topGap +
+          hv.height / 2;
+      expect(wr.center.dy, closeTo(expectedY, 0.1));
     });
 
     testWidgets('phone landscape 915x412 (on) fits player, lyrics and queue', (

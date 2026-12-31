@@ -6092,7 +6092,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// Notifies the controller whether the full-size video is on screen.
   ///
-  /// Hiding it (mini-player, full sheet, wide layout) never changes the
+  /// Hiding it (mini-player, full sheet) never changes the
   /// stream: only the picture quality is lowered where that is possible
   /// without a break. Showing it starts the video if the logical mode is
   /// [PlayerMediaMode.video] and the song stream is still the one playing.

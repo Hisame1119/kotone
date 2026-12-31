@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/tap_target.dart';
+import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../ytm/domain/ytm_models.dart';
@@ -154,6 +155,7 @@ class _FullscreenVideoScreenState extends ConsumerState<FullscreenVideoScreen>
     final track = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack),
     );
+    final isTvMode = ref.watch(isTvModeProvider);
     final exitLabel = context.l10n.playerVideoExitFullscreen;
 
     return Scaffold(
@@ -187,6 +189,7 @@ class _FullscreenVideoScreenState extends ConsumerState<FullscreenVideoScreen>
                     height: kMinTapTarget,
                     child: IconButton(
                       key: const Key('fullscreen_video_exit_btn'),
+                      autofocus: isTvMode,
                       tooltip: exitLabel,
                       constraints: kMinTapTargetConstraints,
                       padding: EdgeInsets.zero,

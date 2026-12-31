@@ -1,17 +1,22 @@
 import 'dart:async';
-import 'dart:ui' show Tristate;
+import 'dart:ui'
+    show DisplayFeature, DisplayFeatureState, DisplayFeatureType, Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ytm_lyrics_ios/app/app_layout.dart';
 import 'package:ytm_lyrics_ios/app/app_theme.dart';
 import 'package:ytm_lyrics_ios/app/orientation_policy_host.dart';
+import 'package:ytm_lyrics_ios/app/router.dart';
 import 'package:ytm_lyrics_ios/app/tap_target.dart';
+import 'package:ytm_lyrics_ios/core/platform/tv_platform.dart';
+import 'package:ytm_lyrics_ios/features/tv/presentation/widgets/tv_back_coordinator.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_sheet.dart';
@@ -24,6 +29,7 @@ import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_pro
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_audio_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/data/mock_video_backend.dart';
+import 'package:ytm_lyrics_ios/features/player/data/noop_video_backend.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/providers/player_overlay_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/player_overlay_host.dart';
@@ -412,6 +418,10 @@ Future<_Harness> _pumpPlayer(
   bool wrapOrientationHost = false,
   bool overlayHost = false,
   bool lowPower = false,
+  bool isTvMode = false,
+  bool wrapTvBackHost = false,
+  VideoPlaybackBackend? videoBackendOverride,
+  List<DisplayFeature> displayFeatures = const [],
   double overlayProgress = 1.0,
 }) async {
   _setViewport(tester, size);
@@ -427,11 +437,12 @@ Future<_Harness> _pumpPlayer(
     videoOnlyIds: videoOnlyIds,
     pairedVideoOffsetMs: pairedVideoOffsetMs,
   );
+  final rootNavKey = GlobalKey<NavigatorState>();
   final container = ProviderContainer(
     overrides: [
       ytmInnerTubeClientProvider.overrideWithValue(api),
       audioBackendProvider.overrideWithValue(audio),
-      videoBackendProvider.overrideWithValue(video),
+      videoBackendProvider.overrideWithValue(videoBackendOverride ?? video),
       offlineMediaStoreProvider.overrideWithValue(InMemoryOfflineMediaStore()),
       authControllerProvider.overrideWith(_SignedInAuth.new),
       lyricsRepositoryProvider.overrideWithValue(
@@ -439,6 +450,9 @@ Future<_Harness> _pumpPlayer(
       ),
       if (lowPower) effectiveLowPowerProvider.overrideWithValue(true),
       if (castOffered) castOfferedProvider.overrideWithValue(true),
+      if (isTvMode) isTvModeProvider.overrideWithValue(true),
+      if (wrapTvBackHost)
+        rootNavigatorKeyProvider.overrideWithValue(rootNavKey),
     ],
   );
   addTearDown(container.dispose);
@@ -453,6 +467,7 @@ Future<_Harness> _pumpPlayer(
       padding: viewPadding,
       viewPadding: viewPadding,
       textScaler: TextScaler.linear(textScale),
+      displayFeatures: displayFeatures,
     ),
     child: Scaffold(
       body: overlayHost
@@ -463,17 +478,34 @@ Future<_Harness> _pumpPlayer(
   if (wrapOrientationHost) {
     home = OrientationPolicyHost(child: home);
   }
+  if (wrapTvBackHost) {
+    home = TvBackHost(child: home);
+  }
+
+  final Widget app = wrapTvBackHost
+      ? MaterialApp.router(
+          locale: locale,
+          theme: buildYtmDarkTheme(),
+          localizationsDelegates: kAppLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          routerConfig: GoRouter(
+            navigatorKey: rootNavKey,
+            routes: [GoRoute(path: '/', builder: (_, _) => home)],
+          ),
+        )
+      : MaterialApp(
+          locale: locale,
+          theme: buildYtmDarkTheme(),
+          localizationsDelegates: kAppLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: home,
+        );
 
   await tester.pumpWidget(
     UncontrolledProviderScope(
+      key: ObjectKey(container),
       container: container,
-      child: MaterialApp(
-        locale: locale,
-        theme: buildYtmDarkTheme(),
-        localizationsDelegates: kAppLocalizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: home,
-      ),
+      child: app,
     ),
   );
   await _pumpFrames(tester, count: 16);
@@ -1184,19 +1216,315 @@ void main() {
       expect(tester.takeException(), isNull);
       player.clearSleepTimer();
 
-      // 915x412 landscape wide fallback: pill & video screen hidden, drag handle kept.
+      // 915x412 phone landscape wide layout: toggle & 16:9 video stage shown (#466).
       await _pumpPlayer(
         tester,
         size: const Size(915, 412),
         queue: const [videoOnly],
         videoOnlyIds: const {'vid_only_1'},
       );
-      expect(find.byKey(const Key('player_media_mode_toggle')), findsNothing);
-      expect(find.byKey(const Key('player_video_stage')), findsNothing);
+      expect(find.byKey(const Key('player_media_mode_toggle')), findsOneWidget);
+      expect(find.byKey(const Key('player_video_stage')), findsOneWidget);
+      final wideStage = tester.getRect(
+        find.byKey(const Key('player_video_stage')),
+      );
+      expect(wideStage.width / wideStage.height, closeTo(16 / 9, 0.02));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'wide player shows toggle, 16:9 video, mode switch, lease, fullscreen, and quality (#466)',
+    (tester) async {
+      final toggle = find.byKey(const Key('player_media_mode_toggle'));
+      final stage = find.byKey(const Key('player_video_stage'));
+      final scrub = find.byKey(const Key('player_capsule_scrub_bar'));
+
+      for (final size in const [
+        Size(1590, 1192),
+        Size(1192, 1590),
+        Size(915, 412),
+      ]) {
+        AppLayout.debugOverrideDisplayShortSide = size.shortestSide >= 600
+            ? size.shortestSide
+            : 412;
+        AppLayout.debugOverrideCanLockOrientation = size.shortestSide >= 600;
+        await _pumpPlayer(
+          tester,
+          size: size,
+          queue: const [videoOnly],
+          videoOnlyIds: const {'vid_only_1'},
+        );
+        expect(toggle, findsOneWidget);
+        expect(stage, findsOneWidget);
+        expect(find.byKey(const Key('mock_video_surface')), findsOneWidget);
+        final rect = tester.getRect(stage);
+        expect(rect.width / rect.height, closeTo(16 / 9, 0.02));
+        if (size.shortestSide >= 1000) expect(rect.width, closeTo(960, 0.5));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(size.width));
+        expect(rect.bottom, lessThanOrEqualTo(tester.getRect(scrub).top));
+        expect(tester.takeException(), isNull);
+      }
+
+      // Lease, quality menu, fullscreen round-trip (no reload), and full sheet drop.
+      AppLayout.debugOverrideDisplayShortSide = 1192;
+      AppLayout.debugOverrideCanLockOrientation = true;
+      final h = await _pumpPlayer(
+        tester,
+        size: const Size(1590, 1192),
+        queue: const [videoOnly],
+        videoOnlyIds: const {'vid_only_1'},
+      );
+      bool leaseVisible() =>
+          h.container.read(playerControllerProvider).isVideoSurfaceVisible;
+      expect(leaseVisible(), isTrue);
+
+      await tester.tap(find.byKey(const Key('player_more_btn')));
+      await _pumpFrames(tester, count: 12);
+      expect(
+        find.byKey(const Key('player_more_video_quality')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('player_more_sheet_close')));
+      await _pumpFrames(tester, count: 12);
+
+      final loads = h.video.setSourceCallCount;
+      await tester.tap(find.byKey(const Key('player_video_expand_btn')));
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullscreenVideoScreen), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fullscreen_video_exit_btn')));
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullscreenVideoScreen), findsNothing);
+      expect(h.video.setSourceCallCount, loads);
+      expect(leaseVisible(), isTrue);
+
+      await tester.tap(find.byKey(const Key('player_lyrics_toggle_btn')));
+      await _pumpFrames(tester, count: 20);
+      expect(leaseVisible(), isFalse);
+
+      // Song-only hides toggle; paired track toggles song -> video -> song -> video.
+      await _pumpPlayer(
+        tester,
+        size: const Size(1590, 1192),
+        queue: const [songOnly],
+        songOnlyIds: const {'song_only_1'},
+      );
+      expect(toggle, findsNothing);
       expect(
         find.byKey(const Key('player_header_drag_handle')),
         findsOneWidget,
       );
+
+      SharedPreferences.setMockInitialValues({});
+      await _pumpPlayer(
+        tester,
+        size: const Size(1590, 1192),
+        queue: const [paired1],
+      );
+      Future<void> tapMode(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await _pumpFrames(tester, count: 40);
+      }
+
+      expect(toggle, findsOneWidget);
+      expect(stage, findsNothing);
+      await tapMode('player_media_mode_video_btn');
+      expect(stage, findsOneWidget);
+      await tapMode('player_media_mode_song_btn');
+      expect(stage, findsNothing);
+      await tapMode('player_media_mode_video_btn');
+      expect(stage, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'wide PlayerOverlayHost flies 16:9 to stage rect in normal, low-power, and TV modes (#466)',
+    (tester) async {
+      final surface = find.byKey(const Key('mock_video_surface'));
+      Finder within(Key k) =>
+          find.descendant(of: find.byKey(k), matching: surface);
+      for (final mode in const ['normal', 'lowPower', 'tv']) {
+        AppLayout.debugOverrideDisplayShortSide = 720;
+        final h = await _pumpPlayer(
+          tester,
+          size: const Size(1280, 720),
+          queue: const [videoOnly],
+          videoOnlyIds: const {'vid_only_1'},
+          overlayHost: true,
+          lowPower: mode == 'lowPower',
+          isTvMode: mode == 'tv',
+        );
+        final overlay = h.container.read(playerOverlayControllerProvider);
+        overlay.expand();
+        Rect? lastFlying;
+        var sawFlightVideo = false;
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(surface.evaluate().length, lessThanOrEqualTo(1));
+          final f = find.byKey(const ValueKey('overlay_flying_artwork'));
+          if (f.evaluate().isNotEmpty) {
+            lastFlying = tester.getRect(f);
+            sawFlightVideo |= within(const Key('flying_video'))
+                .evaluate()
+                .isNotEmpty;
+          }
+        }
+        final stage = tester.getRect(
+          find.byKey(const Key('player_video_stage')),
+        );
+        expect(lastFlying!.center.dx, closeTo(stage.center.dx, 2.0));
+        expect(lastFlying.center.dy, closeTo(stage.center.dy, 2.0));
+        expect(lastFlying.width, closeTo(stage.width, 4.0));
+        expect(lastFlying.height, closeTo(stage.height, 4.0));
+        expect(sawFlightVideo, mode == 'normal');
+        expect(within(const Key('player_video_surface')), findsOneWidget);
+        if (mode == 'normal') {
+          overlay.collapse();
+          for (var i = 0; i < 40; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            expect(surface.evaluate().length, 1);
+          }
+          expect(within(const Key('mini_player_video')), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 3));
+      }
+    },
+  );
+
+  testWidgets(
+    'wide player hides toggle on unsupported backend and holds at RTL, 1.3x text, 1280x720, and hinge (#466)',
+    (tester) async {
+      AppLayout.debugOverrideDisplayShortSide = 720;
+      await _pumpPlayer(
+        tester,
+        size: const Size(1280, 720),
+        queue: const [videoOnly],
+        videoOnlyIds: const {'vid_only_1'},
+        videoBackendOverride: NoopVideoBackend(),
+      );
+      expect(find.byKey(const Key('player_media_mode_toggle')), findsNothing);
+      expect(find.byKey(const Key('player_video_stage')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      for (final (sz, sc, loc) in const [
+        (Size(1280, 720), 1.3, Locale('ar')),
+        (Size(1280, 720), 2.5, Locale('en')),
+        (Size(1133, 744), 3.0, Locale('en')),
+        (Size(915, 412), 1.3, Locale('en')),
+      ]) {
+        AppLayout.debugOverrideDisplayShortSide = sz.shortestSide;
+        AppLayout.debugOverrideCanLockOrientation = sz.shortestSide >= 600;
+        await _pumpPlayer(
+          tester,
+          size: sz,
+          queue: const [videoOnly],
+          videoOnlyIds: const {'vid_only_1'},
+          locale: loc,
+          textScale: sc,
+        );
+        final rect = tester.getRect(
+          find.byKey(const Key('player_video_stage')),
+        );
+        final target = PlayerArtworkLayout.computeExpandedArtworkRect(
+          viewportSize: sz,
+          safePadding: EdgeInsets.zero,
+          layoutClass: AppLayoutClass.wide,
+          wideVideo: true,
+          textScaler: TextScaler.linear(sc),
+        );
+        final scrubTop = tester
+            .getRect(find.byKey(const Key('player_capsule_scrub_bar')))
+            .top;
+        final playBottom = tester
+            .getRect(find.byKey(const Key('player_play_pause_semantics')))
+            .bottom;
+        expect(rect.width / rect.height, closeTo(16 / 9, 0.02));
+        expect(target.width, closeTo(rect.width, 0.5));
+        expect(target.center.dy, closeTo(rect.center.dy, 0.5));
+        expect(rect.bottom, lessThanOrEqualTo(scrubTop));
+        expect(playBottom, lessThanOrEqualTo(sz.height));
+        expect(tester.takeException(), isNull);
+      }
+
+      AppLayout.debugOverrideDisplayShortSide = 720;
+      AppLayout.debugOverrideCanLockOrientation = true;
+      const hinge = Rect.fromLTWH(540, 0, 34, 720);
+      await _pumpPlayer(
+        tester,
+        size: const Size(1114, 720),
+        queue: const [videoOnly],
+        videoOnlyIds: const {'vid_only_1'},
+        displayFeatures: const [
+          DisplayFeature(
+            bounds: hinge,
+            type: DisplayFeatureType.hinge,
+            state: DisplayFeatureState.postureHalfOpened,
+          ),
+        ],
+      );
+      final hRect = tester.getRect(find.byKey(const Key('player_video_stage')));
+      expect(hRect.right, lessThanOrEqualTo(hinge.left));
+      expect(hRect.width / hRect.height, closeTo(16 / 9, 0.02));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Google TV D-pad toggles video, opens fullscreen with exit autofocus, and Back restores focus (#466)',
+    (tester) async {
+      final h = await _pumpPlayer(
+        tester,
+        size: const Size(1280, 720),
+        queue: const [paired1],
+        isTvMode: true,
+        wrapTvBackHost: true,
+      );
+      bool focused(Key k) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        final el = find.byKey(k).evaluate().firstOrNull;
+        if (ctx == null || el == null) return false;
+        var hit = ctx == el;
+        ctx.visitAncestorElements((a) => !(hit = a == el));
+        return hit;
+      }
+
+      Future<void> moveTo(Key k, LogicalKeyboardKey dir, int maxSteps) async {
+        for (var i = 0; i < maxSteps && !focused(k); i++) {
+          await tester.sendKeyEvent(dir);
+          await _pumpFrames(tester, count: 2);
+        }
+      }
+
+      const videoBtn = Key('player_media_mode_video_btn');
+      const expandBtn = Key('player_video_expand_btn');
+      await moveTo(videoBtn, LogicalKeyboardKey.arrowUp, 12);
+      await moveTo(videoBtn, LogicalKeyboardKey.arrowRight, 4);
+      expect(focused(videoBtn), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await _pumpFrames(tester, count: 40);
+      expect(
+        h.container.read(playerControllerProvider).activeMediaMode,
+        PlayerMediaMode.video,
+      );
+      expect(find.byKey(const Key('player_video_stage')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await _pumpFrames(tester, count: 2);
+      await moveTo(expandBtn, LogicalKeyboardKey.arrowDown, 6);
+      expect(focused(expandBtn), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullscreenVideoScreen), findsOneWidget);
+      expect(focused(const Key('fullscreen_video_exit_btn')), isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pumpFrames(tester, count: 16);
+      expect(find.byType(FullscreenVideoScreen), findsNothing);
+      expect(focused(expandBtn), isTrue);
       expect(tester.takeException(), isNull);
     },
   );

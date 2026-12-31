@@ -590,11 +590,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final isFullscreen = ref.read(videoFullscreenActiveProvider);
     final hasTrack = ref.read(playerControllerProvider).currentTrack != null;
     // Leases only tell whether the full-size video is on screen (not under the
-    // full sheet, in the mini-player or in the wide layout). The stream keeps
-    // playing either way; only its picture quality follows this.
+    // full sheet or in the mini-player). The stream keeps playing either way;
+    // only its picture quality follows this.
     final desired =
         hasTrack &&
-        !_isWideViewport &&
         widget.overlayProgress > 0.05 &&
         _drawerController.value < 0.95 &&
         !isFullscreen;
@@ -2277,6 +2276,10 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Rect? hinge,
   }) {
     final showWebVolumeBar = FullScreenPlayerScreen.showWebVolumeBar;
+    final videoSupported =
+        !isWebRuntime && ref.watch(videoBackendProvider).isSupported;
+    final isVideoMode = videoSupported && _isVideoMediaMode(playerState);
+    final isFullscreenVideoOpen = ref.watch(videoFullscreenActiveProvider);
     // アートワーク寸法はオーバーレイの飛行先と同じ共通計算を使う。
     // 歌詞はキューシート内のページに統一したため、右側ペインは持たない。
     // ヒンジがあるときだけ左画面にプレイヤーを置き、右画面は背景だけにする。
@@ -2285,17 +2288,21 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       safePadding: safePadding,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
+      textScaler: MediaQuery.textScalerOf(context),
     );
 
     final leftPaneColumn = Column(
       children: [
-        _buildTopHeaderBar(context, playerState, overlay, track, isWide: true),
+        _buildTopHeaderBar(context, playerState, overlay, track),
         SizedBox(height: metrics.topGap),
         _buildSwipeableArtworkCarousel(
           playerState: playerState,
           artSize: metrics.artSize,
-          borderRadius: 18,
+          borderRadius: isVideoMode ? 0 : 18,
           isWide: true,
+          isVideoMode: isVideoMode,
+          videoFrameSize: metrics.videoFrameSize,
+          isFullscreenVideoOpen: isFullscreenVideoOpen,
         ),
         const Spacer(),
         ConstrainedBox(
@@ -2534,7 +2541,6 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                 playerState,
                                 overlay,
                                 track,
-                                isWide: false,
                               ),
                             ),
                           ),
@@ -3678,12 +3684,13 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     BuildContext context,
     PlayerQueueState playerState,
     PlayerOverlayController overlay,
-    YtmTrack track, {
-    required bool isWide,
-  }) {
-    // The web edition has no video backend, so the toggle would only fail.
+    YtmTrack track,
+  ) {
+    // Hide the toggle on web and platforms without a video backend.
     final showMediaToggle =
-        !isWide && !isWebRuntime && playerState.canSwitchToVideo;
+        !isWebRuntime &&
+        ref.watch(videoBackendProvider).isSupported &&
+        playerState.canSwitchToVideo;
     final closeButton = SizedBox(
       width: kMinTapTarget,
       height: kMinTapTarget,
@@ -3774,8 +3781,8 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     );
   }
 
-  /// Icon-only Song | Video toggle shown centered in the mobile portrait
-  /// top header bar when the current track supports video mode.
+  /// Icon-only Song | Video toggle shown centered in the top header bar when
+  /// the current track supports video mode.
   ///
   /// The visible pill is 92x34pt (two 44pt segments inside 2pt side
   /// insets); each segment keeps a 44x44pt tap target. The localized
@@ -4183,7 +4190,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     Size? videoFrameSize,
     bool isFullscreenVideoOpen = false,
   }) {
-    final useVideoFrame = isVideoMode && !isWide && videoFrameSize != null;
+    final useVideoFrame = isVideoMode && videoFrameSize != null;
     final stageHeight = useVideoFrame ? videoFrameSize.height : artSize;
     final queue = playerState.queue;
     if (queue.isEmpty) {
