@@ -10,6 +10,7 @@ import '../../../../app/ui_glass.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/platform/tv_platform.dart';
 import '../../../../l10n/app_l10n.dart';
+import '../../../cast/presentation/airplay_controller.dart';
 import '../../../cast/presentation/cast_controller.dart';
 import '../../../cast/presentation/cast_providers.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
@@ -67,6 +68,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     final castDevice = ref.watch(playbackTargetProvider).isCast
         ? ref.watch(castControllerProvider.select((s) => s.device))
         : null;
+    final airPlayShowing =
+        castDevice == null && ref.watch(airPlayExternalDisplayShowingProvider);
 
     final isPlaying = ref.watch(
       playerControllerProvider.select((s) => s.isPlaying),
@@ -283,7 +286,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                             ),
                                           ),
                                         ),
-                                      if (castDevice != null)
+                                      if (castDevice != null || airPlayShowing)
                                         WidgetSpan(
                                           alignment:
                                               PlaceholderAlignment.middle,
@@ -293,13 +296,17 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                                   end: 4,
                                                 ),
                                             child: Semantics(
-                                              label: l10n.castPlayingOn(
-                                                castDevice.name,
-                                              ),
+                                              label: castDevice != null
+                                                  ? l10n.castPlayingOn(
+                                                      castDevice.name,
+                                                    )
+                                                  : l10n.castAirPlayShowing,
                                               child: Icon(
                                                 Icons.cast_connected_rounded,
-                                                key: const Key(
-                                                  'mini_player_casting',
+                                                key: Key(
+                                                  castDevice != null
+                                                      ? 'mini_player_casting'
+                                                      : 'mini_player_airplay_lyrics',
                                                 ),
                                                 size: 12,
                                                 color: surface.fg(0.72),

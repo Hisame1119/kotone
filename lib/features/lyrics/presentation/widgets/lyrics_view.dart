@@ -92,6 +92,8 @@ class LyricsView extends StatefulWidget {
     this.romanOnly = false,
     this.controlsBottomInset = 24.0,
     this.extraBottomInset = 0.0,
+    this.maxContentWidth = 760.0,
+    this.showAttributionFooter = true,
     this.isViewportSettled = true,
     this.onSeekToMs,
     this.onRetryFetch,
@@ -124,6 +126,15 @@ class LyricsView extends StatefulWidget {
   /// Off-screen bottom height occluded when the parent sheet is translated down
   /// (e.g. half-expanded mobile lyrics sheet).
   final double extraBottomInset;
+
+  /// Upper bound on laid-out line width. External TV displays can raise this
+  /// so large lyrics use the full screen width.
+  final double maxContentWidth;
+
+  /// Whether to append [UnisonAttributionFooter] at the bottom of the list.
+  /// External TV displays that keep an always-visible attribution bar on
+  /// screen can set this to false to avoid duplicating the credit.
+  final bool showAttributionFooter;
 
   /// Whether the parent sheet viewport height is currently at rest (not mid-drag/snap).
   final bool isViewportSettled;
@@ -528,10 +539,9 @@ class _LyricsViewState extends State<LyricsView> {
         final horizontalPad = isWide ? 28.0 : 18.0;
         final fontSize = (isWide ? 35.0 : 27.0) * widget.fontScale;
         final verticalTilePad = isWide ? 15.0 : 12.0;
-        final contentWidth = (constraints.maxWidth - horizontalPad * 2).clamp(
-          160.0,
-          760.0,
-        );
+        final contentWidth = (constraints.maxWidth - horizontalPad * 2)
+            .clamp(160.0, math.max(160.0, widget.maxContentWidth))
+            .toDouble();
 
         if ((contentWidth - _lastLayoutWidth).abs() >= 1.0 ||
             (fontSize - _lastFontSize).abs() >= 0.2) {
@@ -627,6 +637,9 @@ class _LyricsViewState extends State<LyricsView> {
                     }
 
                     if (rawIndex == doc.lines.length + 1) {
+                      if (!widget.showAttributionFooter) {
+                        return const SizedBox.shrink();
+                      }
                       return _buildAttributionFooter(doc);
                     }
 

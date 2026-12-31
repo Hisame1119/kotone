@@ -61,13 +61,13 @@
 | 露骨な表現を含む | Explicit | 露骨な表現を含む曲に付く E マークの読み上げ名（「E」1文字ではなく意味を読む）。各言語: ko 선정적인 콘텐츠、zh 含露骨内容、zh_Hant 含露骨內容、ar محتوى صريح、es Explícito、pt Explícito、fr Explicite、de Explizit、it Esplicito、ru Откровенный контент、uk Відвертий вміст、hi आपत्तिजनक सामग्री、id Eksplisit、th เนื้อหาไม่เหมาะสม、vi Nội dung nhạy cảm、tr Müstehcen |
 | エピソード / 番組 | episode / show | ポッドキャストの 1 回分と、そのまとまり。de は Folge / Sendung、ru・uk は выпуск・випуск / шоу |
 | 後で視聴するエピソード | Episodes for Later | YouTube Music の自動プレイリスト名。各言語の画面で引用符または大文字で名前と分かるようにする |
-| TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」は Apple の各言語の表記に合わせる |
+| TV で再生 | play on TV | キャストのボタン。機能名の「キャスト」は画面に出さず、「TV で再生」と書く。TV は ko TV、zh 电视、zh_Hant 電視、ar التلفاز、de Fernseher（ボタンは TV）、ru телевизор、uk телевізор、th ทีวี、ほかは TV。iOS の設定名「ローカルネットワーク」や「画面ミラーリング」「コントロールセンター」は Apple の各言語の表記に合わせる |
 | Discord への再生中表示 | Discord Presence | Android（端末内の Discord アプリ経由）および iOS（PC 版 Kotone＋暗号化リレー経由）で再生中の曲をプロフィールへ表示する機能。固有名詞 `Discord`・`Kotone`・`PC` は全ロケールで原文のまま。ペアリングは各言語の機器連携定訳（ko 페어링、zh 配对、zh_Hant 配對、ar اقتران、es vincular、pt parear、fr associer、de koppeln、it abbinare、ru сопряжение/связать、uk сполучення/сполучити、hi पेयरिंग、id penyandingan/sandingkan、th จับคู่、vi ghép nối、tr eşleştirme）で統一 |
 
 ## 訳さない固有名詞
 
 Kotone、YouTube Music、YouTube、Unison、Better Lyrics（BetterLyrics）、
-Offline Mix、Google、Discord、Premium、Recap、曲名・アーティスト名・プレイリスト名
+Offline Mix、Google、Discord、Premium、Recap、AirPlay、Bluetooth、曲名・アーティスト名・プレイリスト名
 などの利用者コンテンツ、鍵 ID やバージョン番号などの識別子。
 これらは全ロケールで原文のまま置く。
 

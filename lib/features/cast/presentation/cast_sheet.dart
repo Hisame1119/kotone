@@ -13,6 +13,7 @@ import '../../../l10n/app_l10n.dart';
 import '../../lyrics/presentation/widgets/lyrics_offset_control.dart';
 import '../../settings/presentation/sheet/sheet_route.dart';
 import '../domain/cast_models.dart';
+import 'airplay_controller.dart';
 import 'cast_controller.dart';
 import 'cast_providers.dart';
 
@@ -31,6 +32,16 @@ Future<void> showCastSheet(BuildContext context) => showLiquidGlassSheet<void>(
   maxWidth: 600,
   builder: (_) => const CastSheetBody(key: Key('cast_sheet')),
 );
+
+/// Opens the guide explaining how to show lyrics on a TV via AirPlay Screen
+/// Mirroring.
+Future<void> showAirPlayLyricsGuideSheet(BuildContext context) =>
+    showLiquidGlassSheet<void>(
+      context: context,
+      maxWidth: 600,
+      builder: (_) =>
+          const _AirPlayLyricsGuideBody(key: Key('airplay_lyrics_guide_sheet')),
+    );
 
 /// Cast button of the player's top bar.
 class CastButton extends ConsumerStatefulWidget {
@@ -57,9 +68,13 @@ class _CastButtonState extends ConsumerState<CastButton> {
   Widget build(BuildContext context) {
     final target = ref.watch(playbackTargetProvider);
     final device = ref.watch(castControllerProvider.select((s) => s.device));
+    final airPlayShowing = ref.watch(airPlayExternalDisplayShowingProvider);
     final l10n = context.l10n;
+    final active = target.isCast || airPlayShowing;
     final label = target.isCast && device != null
         ? l10n.castPlayingOn(device.name)
+        : airPlayShowing
+        ? l10n.castAirPlayShowing
         : l10n.castButton;
     return Semantics(
       label: label,
@@ -73,9 +88,9 @@ class _CastButtonState extends ConsumerState<CastButton> {
         tooltip: label,
         onPressed: () => unawaited(showCastSheet(context)),
         icon: Icon(
-          target.isCast ? Icons.cast_connected_rounded : Icons.cast_rounded,
+          active ? Icons.cast_connected_rounded : Icons.cast_rounded,
           size: 24,
-          color: Colors.white.withValues(alpha: target.isCast ? 1 : 0.88),
+          color: Colors.white.withValues(alpha: active ? 1 : 0.88),
         ),
       ),
     );
@@ -85,6 +100,7 @@ class _CastButtonState extends ConsumerState<CastButton> {
 /// Shows cast messages and the question about stations. Call it from the build
 /// method of a widget that is always there.
 void listenCastMessages(BuildContext context, WidgetRef ref) {
+  ref.listen(airPlayControllerProvider, (_, _) {});
   ref.listen(castControllerProvider.select((s) => s.notice), (_, notice) {
     if (notice == null) return;
     final l10n = context.l10n;
@@ -152,6 +168,9 @@ class _CastSheetBodyState extends ConsumerState<CastSheetBody> {
     final l10n = context.l10n;
     final state = ref.watch(castControllerProvider);
     final target = ref.watch(playbackTargetProvider);
+    final airPlaySupported = ref.watch(airPlaySupportedProvider);
+    final airPlayShowing = ref.watch(airPlayExternalDisplayShowingProvider);
+    final canUseAirPlay = target.isPhone;
     final others = [
       for (final d in state.devices)
         if (d.id != state.device?.id) d,
@@ -183,6 +202,43 @@ class _CastSheetBodyState extends ConsumerState<CastSheetBody> {
             )
           else if (target.isPhone)
             _buildSearching(available: state.available != false),
+          if (airPlaySupported)
+            SettingsGroup(
+              footer: canUseAirPlay ? null : l10n.castAirPlayDisconnectFirst,
+              children: [
+                Opacity(
+                  opacity: canUseAirPlay ? 1.0 : 0.45,
+                  child: SettingsTile(
+                    key: const Key('cast_airplay_route_picker'),
+                    leadingIcon: Icons.airplay_rounded,
+                    title: l10n.castAirPlayAudioTitle,
+                    subtitle: l10n.castAirPlayAudioSubtitle,
+                    onTap: canUseAirPlay
+                        ? () => unawaited(
+                            ref
+                                .read(airPlayControllerProvider.notifier)
+                                .openRoutePicker(),
+                          )
+                        : null,
+                  ),
+                ),
+                Opacity(
+                  opacity: canUseAirPlay ? 1.0 : 0.45,
+                  child: SettingsTile(
+                    key: const Key('cast_airplay_lyrics'),
+                    leadingIcon: Icons.tv_rounded,
+                    title: l10n.castAirPlayLyricsTitle,
+                    subtitle: airPlayShowing
+                        ? l10n.castAirPlayShowing
+                        : l10n.castAirPlayLyricsSubtitle,
+                    showChevron: canUseAirPlay,
+                    onTap: canUseAirPlay
+                        ? () => unawaited(showAirPlayLyricsGuideSheet(context))
+                        : null,
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -284,6 +340,96 @@ class _CastSheetBodyState extends ConsumerState<CastSheetBody> {
               ),
             ],
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AirPlayLyricsGuideBody extends ConsumerWidget {
+  const _AirPlayLyricsGuideBody({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final showing = ref.watch(airPlayExternalDisplayShowingProvider);
+    final surface = context.kotoneTheme;
+    final bodyStyle = TextStyle(
+      fontSize: 14,
+      height: 1.55,
+      color: surface.fg(0.85),
+    );
+    final noteStyle = TextStyle(
+      fontSize: 12.5,
+      height: 1.5,
+      color: surface.fg(0.62),
+    );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
+            child: Text(
+              l10n.castAirPlayLyricsTitle,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+          ),
+          SettingsGroup(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (showing) ...[
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.tv_rounded,
+                            size: 18,
+                            color: surface.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.castAirPlayShowing,
+                              key: const Key('airplay_guide_showing'),
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: surface.accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(l10n.castAirPlayGuideShowingNote, style: bodyStyle),
+                    ] else
+                      Text(l10n.castAirPlayGuideSteps, style: bodyStyle),
+                    const SizedBox(height: 12),
+                    Text(l10n.castAirPlayGuideLockNote, style: noteStyle),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              key: const Key('airplay_guide_close'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+              ),
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: Text(l10n.commonClose),
+            ),
+          ),
         ],
       ),
     );
