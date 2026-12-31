@@ -3140,7 +3140,18 @@ class DownloadController extends Notifier<DownloadsState> {
       isWeb: kIsWeb,
     );
     final cleanMime = rawMime.split(';').first.trim();
-    final effectiveHeaders = kIsWeb ? const <String, String>{} : stream.headers;
+    final Map<String, String> effectiveHeaders;
+    if (kIsWeb) {
+      effectiveHeaders = const <String, String>{};
+    } else {
+      final hasRange = stream.headers.keys.any(
+        (key) => key.toLowerCase() == 'range',
+      );
+      effectiveHeaders = Map<String, String>.unmodifiable({
+        ...stream.headers,
+        if (!hasRange) 'Range': 'bytes=0-',
+      });
+    }
     return (
       url: resolvedUrl,
       mimeType: cleanMime.isEmpty ? 'audio/mp4' : cleanMime,

@@ -38,6 +38,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
   int resolveStreamCalls = 0;
   bool returnHlsWithFallback = false;
   int? streamDurationMs;
+  Map<String, String> streamHeaders = const {};
   final List<String> resolveOrder = [];
   final Set<String> failResolveIds = {};
   final Set<String> nullResolveIds = {};
@@ -232,6 +233,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
         bitrate: 128000,
         durationSeconds: 200,
         isHls: true,
+        headers: streamHeaders,
       );
     }
     final noDuration = noDurationIds.contains(videoId);
@@ -242,6 +244,7 @@ class _FakeDownloadYtmClient implements YtmApiClient {
       bitrate: 128000,
       durationSeconds: noDuration ? null : 200,
       durationMs: noDuration ? null : streamDurationMs,
+      headers: streamHeaders,
     );
   }
 }
@@ -4869,6 +4872,150 @@ void main() {
           expect(saved['enabled'], isFalse);
           expect(saved['maxTracks'], 300);
         });
+      });
+
+      group('Range header for audio downloads (#443)', () {
+        test('sends Range: bytes=0- with stream headers for audio only, not artwork or collection images', () async {
+          final store = InMemoryOfflineMediaStore();
+          final api = _FakeDownloadYtmClient()
+            ..streamHeaders = const {'User-Agent': 'KotoneStream/1.0'};
+          final seen = <String, Map<String, String>>{};
+          final container = _lyricsQueueContainer(
+            store: store,
+            lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+            api: api,
+            fetcher:
+                (
+                  url, {
+                  headers = const {},
+                  cancelToken,
+                  onReceiveProgress,
+                }) async {
+                  seen[url] = Map<String, String>.from(headers);
+                  final isImage = url.contains('googleusercontent.com');
+                  return (
+                    bytes: Uint8List.fromList(
+                      isImage ? [1, 2, 3] : [4, 5, 6, 7],
+                    ),
+                    contentType: isImage ? 'image/jpeg' : 'audio/mp4',
+                  );
+                },
+          );
+          addTearDown(container.dispose);
+
+          final dl = container.read(downloadControllerProvider.notifier);
+          await _waitFor(
+            () => container.read(downloadControllerProvider).isLoaded,
+            label: 'loaded',
+          );
+
+          const track = YtmTrack(
+            videoId: 'range_vid_1',
+            title: 'Range Song',
+            artist: 'Range Artist',
+            artworkUrl: 'https://lh3.googleusercontent.com/track-art=w120-h120',
+            durationSeconds: 180,
+          );
+          await dl.saveCollection(
+            id: 'VLPL_RANGE',
+            title: 'Range Playlist',
+            isPlaylist: true,
+            artworkUrl: 'https://lh3.googleusercontent.com/col-art=w120-h120',
+            tracks: const [track],
+          );
+
+          await _waitFor(
+            () =>
+                container
+                    .read(downloadControllerProvider)
+                    .items
+                    .containsKey('range_vid_1') &&
+                seen.keys.any((u) => u.contains('col-art')),
+            label: 'audio and images fetched',
+          );
+
+          final audioEntry = seen.entries.firstWhere(
+            (e) => e.key.contains('googlevideo.com'),
+          );
+          expect(audioEntry.value['Range'], 'bytes=0-');
+          expect(audioEntry.value['User-Agent'], 'KotoneStream/1.0');
+
+          final imageEntries = seen.entries.where(
+            (e) => e.key.contains('googleusercontent.com'),
+          );
+          expect(imageEntries, isNotEmpty);
+          for (final entry in imageEntries) {
+            expect(
+              entry.value.keys.any((k) => k.toLowerCase() == 'range'),
+              isFalse,
+              reason: 'Image request ${entry.key} must not send Range',
+            );
+          }
+        });
+
+        test(
+          'does not duplicate Range header when stream.headers already has one',
+          () async {
+            final store = InMemoryOfflineMediaStore();
+            final api = _FakeDownloadYtmClient()
+              ..streamHeaders = const {
+                'User-Agent': 'KotoneStream/1.0',
+                'range': 'bytes=128-',
+              };
+            Map<String, String>? audioHeaders;
+            final container = _lyricsQueueContainer(
+              store: store,
+              lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+              api: api,
+              fetcher:
+                  (
+                    url, {
+                    headers = const {},
+                    cancelToken,
+                    onReceiveProgress,
+                  }) async {
+                    if (url.contains('googlevideo.com')) {
+                      audioHeaders = Map<String, String>.from(headers);
+                    }
+                    return (
+                      bytes: Uint8List.fromList([1, 2, 3, 4]),
+                      contentType: 'audio/mp4',
+                    );
+                  },
+            );
+            addTearDown(container.dispose);
+
+            final dl = container.read(downloadControllerProvider.notifier);
+            await _waitFor(
+              () => container.read(downloadControllerProvider).isLoaded,
+              label: 'loaded',
+            );
+
+            await dl.downloadTrack(
+              const YtmTrack(
+                videoId: 'range_vid_existing',
+                title: 'Existing Range',
+                artist: 'Artist',
+                durationSeconds: 180,
+              ),
+            );
+            await _waitFor(
+              () => container
+                  .read(downloadControllerProvider)
+                  .items
+                  .containsKey('range_vid_existing'),
+              label: 'existing range track saved',
+            );
+
+            expect(audioHeaders, isNotNull);
+            final rangeKeys = audioHeaders!.keys
+                .where((k) => k.toLowerCase() == 'range')
+                .toList();
+            expect(rangeKeys, ['range']);
+            expect(audioHeaders!['range'], 'bytes=128-');
+            expect(audioHeaders!['User-Agent'], 'KotoneStream/1.0');
+          },
+        );
       });
     });
   });
