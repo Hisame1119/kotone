@@ -1,7 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
+    show
+        TargetPlatform,
+        defaultTargetPlatform,
+        immutable,
+        kIsWeb,
+        visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,9 +31,13 @@ enum NetworkStatus {
   /// native channel). Smart download Wi-Fi restriction does not apply.
   unsupported;
 
-  /// Parses the string value emitted over the native event channel.
-  /// Returns null when the value is unrecognized.
+  /// Parses the value emitted over the native event channel (Android string or
+  /// structured iOS `NWPathMonitor` snapshot map). Returns null when unrecognized.
   static NetworkStatus? fromWireValue(Object? raw) {
+    if (raw is Map<Object?, Object?>) {
+      final sample = IosNetworkPathSample.fromWireMap(raw);
+      return sample == null ? null : classifyIosNetworkPath(sample);
+    }
     return switch (raw) {
       'unmetered' => NetworkStatus.unmetered,
       'metered' => NetworkStatus.metered,
@@ -37,6 +46,165 @@ enum NetworkStatus {
       _ => null,
     };
   }
+}
+
+/// Non-sensitive snapshot of a single iOS `NWPathMonitor` path.
+@immutable
+class IosPathSnapshot {
+  const IosPathSnapshot({
+    this.satisfied = true,
+    this.primary = 'none',
+    this.wifi = false,
+    this.cellular = false,
+    this.wired = false,
+    this.other = false,
+    this.expensive = false,
+    this.constrained = false,
+  });
+
+  final bool satisfied;
+  final String primary;
+  final bool wifi;
+  final bool cellular;
+  final bool wired;
+  final bool other;
+  final bool expensive;
+  final bool constrained;
+
+  static const Set<String> _validPrimaryTypes = {
+    'wifi',
+    'cellular',
+    'wired',
+    'other',
+    'loopback',
+    'none',
+  };
+
+  static IosPathSnapshot? fromWireMap(Object? raw) {
+    if (raw is! Map<Object?, Object?>) return null;
+    final p = raw['primary'];
+    if (p is! String || !_validPrimaryTypes.contains(p)) return null;
+    bool? b(String k) => raw[k] is bool ? raw[k]! as bool : null;
+    final sat = b('satisfied'), w = b('wifi'), c = b('cellular');
+    final e = b('wired'),
+        o = b('other'),
+        exp = b('expensive'),
+        con = b('constrained');
+    if (sat == null ||
+        w == null ||
+        c == null ||
+        e == null ||
+        o == null ||
+        exp == null ||
+        con == null) {
+      return null;
+    }
+    return IosPathSnapshot(
+      satisfied: sat,
+      primary: p,
+      wifi: w,
+      cellular: c,
+      wired: e,
+      other: o,
+      expensive: exp,
+      constrained: con,
+    );
+  }
+
+  String toDiagnosticSummary() {
+    final used = <String>[
+      if (wifi) 'wifi',
+      if (cellular) 'cellular',
+      if (wired) 'wired',
+      if (other) 'other',
+    ];
+    final useText = used.isEmpty ? 'none' : used.join('+');
+    return '${satisfied ? 'ok' : 'down'}(pri=$primary use=$useText '
+        'exp=${expensive ? 1 : 0} con=${constrained ? 1 : 0})';
+  }
+}
+
+/// Combined non-sensitive snapshots from the default, physical (`.other`
+/// prohibited), and Wi-Fi-only `NWPathMonitor` instances on iOS.
+@immutable
+class IosNetworkPathSample {
+  const IosNetworkPathSample({
+    required this.defaultPath,
+    this.physicalPath,
+    this.wifiPath,
+  });
+
+  final IosPathSnapshot defaultPath;
+  final IosPathSnapshot? physicalPath;
+  final IosPathSnapshot? wifiPath;
+
+  static IosNetworkPathSample? fromWireMap(Object? raw) {
+    if (raw is! Map<Object?, Object?> || raw['kind'] != 'ios_path') return null;
+    final def = IosPathSnapshot.fromWireMap(raw['default']);
+    if (def == null) return null;
+    final rawPhy = raw['physical'], rawWifi = raw['wifi'];
+    final phy = rawPhy == null ? null : IosPathSnapshot.fromWireMap(rawPhy);
+    final wifi = rawWifi == null ? null : IosPathSnapshot.fromWireMap(rawWifi);
+    if ((rawPhy != null && phy == null) || (rawWifi != null && wifi == null)) {
+      return null;
+    }
+    return IosNetworkPathSample(
+      defaultPath: def,
+      physicalPath: phy,
+      wifiPath: wifi,
+    );
+  }
+
+  String toDiagnosticDetail() =>
+      'def=${defaultPath.toDiagnosticSummary()} '
+      'phy=${physicalPath?.toDiagnosticSummary() ?? 'missing'} '
+      'wifi=${wifiPath?.toDiagnosticSummary() ?? 'missing'}';
+}
+
+/// Classifies an iOS multi-monitor `NWPath` snapshot into [NetworkStatus].
+/// Low Data Mode (`constrained`) is intentionally ignored.
+NetworkStatus classifyIosNetworkPath(IosNetworkPathSample sample) {
+  final def = sample.defaultPath;
+  final phy = sample.physicalPath;
+  final wifi = sample.wifiPath;
+
+  if (!def.satisfied) return NetworkStatus.offline;
+  if (def.primary == 'cellular') return NetworkStatus.metered;
+
+  NetworkStatus byExpensive(bool expensive) =>
+      expensive ? NetworkStatus.metered : NetworkStatus.unmetered;
+
+  NetworkStatus classifyWifi(bool fallbackExpensive) => byExpensive(
+    (wifi != null && wifi.satisfied) ? wifi.expensive : fallbackExpensive,
+  );
+
+  if (phy != null && phy.satisfied) {
+    return switch (phy.primary) {
+      'wired' => byExpensive(phy.expensive),
+      'cellular' => NetworkStatus.metered,
+      'wifi' => classifyWifi(phy.expensive),
+      _ =>
+        phy.cellular
+            ? NetworkStatus.metered
+            : phy.wired
+            ? byExpensive(phy.expensive)
+            : phy.wifi
+            ? classifyWifi(phy.expensive)
+            : byExpensive(phy.expensive),
+    };
+  }
+
+  if (wifi != null && wifi.satisfied) {
+    return (wifi.expensive || def.cellular)
+        ? NetworkStatus.metered
+        : NetworkStatus.unmetered;
+  }
+  if ((def.primary == 'wired' || def.wired) &&
+      !def.cellular &&
+      !def.expensive) {
+    return NetworkStatus.unmetered;
+  }
+  return NetworkStatus.metered;
 }
 
 /// Source of platform network status updates (replaceable in tests).
@@ -91,9 +259,27 @@ class MethodChannelNetworkStatusService implements NetworkStatusService {
     }
     late final StreamController<NetworkStatus> controller;
     var active = false;
+    String? lastIosLog;
 
     void emitRaw(Object? raw) {
       if (controller.isClosed) return;
+      if (raw is Map<Object?, Object?>) {
+        final sample = IosNetworkPathSample.fromWireMap(raw);
+        if (sample == null) {
+          DeviceLog.write('network', 'network status unexpected value');
+          controller.add(NetworkStatus.unsupported);
+          return;
+        }
+        final status = classifyIosNetworkPath(sample);
+        final logLine =
+            'ios status=${status.name} ${sample.toDiagnosticDetail()}';
+        if (logLine != lastIosLog) {
+          lastIosLog = logLine;
+          DeviceLog.write('network', logLine);
+        }
+        controller.add(status);
+        return;
+      }
       final parsed = NetworkStatus.fromWireValue(raw);
       if (parsed == null) {
         DeviceLog.write('network', 'network status unexpected value');

@@ -509,51 +509,199 @@ class DevicePowerStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
-/// Monitors the default network path with NWPathMonitor and reports
-/// "unmetered", "metered", or "offline" to Dart on the main thread.
-/// Low Data Mode (isConstrained) is intentionally ignored.
+/// Monitors default, physical (excluding `.other` VPN tunnels), and Wi-Fi paths
+/// with `NWPathMonitor`, emitting non-sensitive snapshots to Dart on the main
+/// thread. Main thread owns `eventSink`/`activeGeneration`/`activeSession`;
+/// serial `queue` owns all mutable state inside `MonitorSession`.
 final class NetworkStatusStreamHandler: NSObject, FlutterStreamHandler {
-  private let queue = DispatchQueue(
-    label: "io.github.hisame1119.kotone.network_status"
-  )
-  private var monitor: NWPathMonitor?
-  private var eventSink: FlutterEventSink?
+  private struct PathSnapshot: Equatable {
+    let satisfied: Bool
+    let primary: String
+    let wifi: Bool
+    let cellular: Bool
+    let wired: Bool
+    let other: Bool
+    let expensive: Bool
+    let constrained: Bool
 
-  func onListen(
-    withArguments arguments: Any?,
-    eventSink events: @escaping FlutterEventSink
-  ) -> FlutterError? {
-    monitor?.cancel()
-    monitor = nil
-    eventSink = events
+    static let unavailable = PathSnapshot(
+      satisfied: false, primary: "none", wifi: false, cellular: false,
+      wired: false, other: false, expensive: false, constrained: false
+    )
 
-    let newMonitor = NWPathMonitor()
-    monitor = newMonitor
-    newMonitor.pathUpdateHandler = { [weak self, weak newMonitor] path in
-      let status = Self.classify(path)
-      DispatchQueue.main.async {
-        guard let self, let active = newMonitor, self.monitor === active else {
-          return
-        }
-        self.eventSink?(status)
+    static func from(_ path: NWPath) -> PathSnapshot {
+      PathSnapshot(
+        satisfied: path.status == .satisfied,
+        primary: interfaceTypeName(path.availableInterfaces.first?.type),
+        wifi: path.usesInterfaceType(.wifi),
+        cellular: path.usesInterfaceType(.cellular),
+        wired: path.usesInterfaceType(.wiredEthernet),
+        other: path.usesInterfaceType(.other),
+        expensive: path.isExpensive,
+        constrained: path.isConstrained
+      )
+    }
+
+    private static func interfaceTypeName(_ type: NWInterface.InterfaceType?) -> String {
+      switch type {
+      case .wifi: return "wifi"
+      case .cellular: return "cellular"
+      case .wiredEthernet: return "wired"
+      case .other: return "other"
+      case .loopback: return "loopback"
+      case .none: return "none"
+      @unknown default: return "none"
       }
     }
-    newMonitor.start(queue: queue)
+
+    func toDictionary() -> [String: Any] {
+      [
+        "satisfied": satisfied, "primary": primary,
+        "wifi": wifi, "cellular": cellular, "wired": wired, "other": other,
+        "expensive": expensive, "constrained": constrained,
+      ]
+    }
+  }
+
+  private struct CombinedSnapshot: Equatable {
+    let defaultPath: PathSnapshot
+    let physicalPath: PathSnapshot
+    let wifiPath: PathSnapshot
+
+    func toPayload() -> [String: Any] {
+      [
+        "kind": "ios_path",
+        "default": defaultPath.toDictionary(),
+        "physical": physicalPath.toDictionary(),
+        "wifi": wifiPath.toDictionary(),
+      ]
+    }
+  }
+
+  private final class MonitorSession {
+    private static let initialTimeoutSeconds: TimeInterval = 2.0
+    private static let debounceSeconds: TimeInterval = 0.35
+
+    private let queue: DispatchQueue
+    private let generation: Int
+    private let onEmit: (Int, [String: Any]) -> Void
+    private var monitors: [NWPathMonitor] = []
+    private var defaultSnapshot: PathSnapshot?
+    private var physicalSnapshot: PathSnapshot?
+    private var wifiSnapshot: PathSnapshot?
+    private var lastSent: CombinedSnapshot?
+    private var hasEmittedInitial = false
+    private var isCancelled = false
+    private var initialTimeoutWork: DispatchWorkItem?
+    private var debounceWork: DispatchWorkItem?
+
+    init(queue: DispatchQueue, generation: Int, onEmit: @escaping (Int, [String: Any]) -> Void) {
+      self.queue = queue
+      self.generation = generation
+      self.onEmit = onEmit
+    }
+
+    func start() {
+      guard !isCancelled else { return }
+      let defMon = NWPathMonitor()
+      let phyMon = NWPathMonitor(prohibitedInterfaceTypes: [.other])
+      let wfMon = NWPathMonitor(requiredInterfaceType: .wifi)
+      monitors = [defMon, phyMon, wfMon]
+
+      defMon.pathUpdateHandler = { [weak self] path in
+        self?.defaultSnapshot = .from(path)
+        self?.handlePathUpdate()
+      }
+      phyMon.pathUpdateHandler = { [weak self] path in
+        self?.physicalSnapshot = .from(path)
+        self?.handlePathUpdate()
+      }
+      wfMon.pathUpdateHandler = { [weak self] path in
+        self?.wifiSnapshot = .from(path)
+        self?.handlePathUpdate()
+      }
+
+      let timeoutWork = DispatchWorkItem { [weak self] in
+        guard let self, !self.isCancelled, !self.hasEmittedInitial else { return }
+        self.emitNow()
+      }
+      initialTimeoutWork = timeoutWork
+      queue.asyncAfter(deadline: .now() + Self.initialTimeoutSeconds, execute: timeoutWork)
+      monitors.forEach { $0.start(queue: queue) }
+    }
+
+    func cancel() {
+      guard !isCancelled else { return }
+      isCancelled = true
+      initialTimeoutWork?.cancel(); initialTimeoutWork = nil
+      debounceWork?.cancel(); debounceWork = nil
+      monitors.forEach { $0.cancel() }; monitors.removeAll()
+      defaultSnapshot = nil; physicalSnapshot = nil; wifiSnapshot = nil; lastSent = nil
+    }
+
+    private func handlePathUpdate() {
+      guard !isCancelled else { return }
+      if !hasEmittedInitial {
+        if defaultSnapshot != nil && physicalSnapshot != nil && wifiSnapshot != nil { emitNow() }
+        return
+      }
+      debounceWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in self?.emitNow() }
+      debounceWork = work
+      queue.asyncAfter(deadline: .now() + Self.debounceSeconds, execute: work)
+    }
+
+    private func emitNow() {
+      guard !isCancelled else { return }
+      initialTimeoutWork?.cancel(); initialTimeoutWork = nil
+      debounceWork?.cancel(); debounceWork = nil
+      hasEmittedInitial = true
+      let combined = CombinedSnapshot(
+        defaultPath: defaultSnapshot ?? .unavailable,
+        physicalPath: physicalSnapshot ?? .unavailable,
+        wifiPath: wifiSnapshot ?? .unavailable
+      )
+      guard combined != lastSent else { return }
+      lastSent = combined
+      onEmit(generation, combined.toPayload())
+    }
+  }
+
+  private let queue = DispatchQueue(label: "io.github.hisame1119.kotone.network_status")
+  private var eventSink: FlutterEventSink?
+  private var activeGeneration: Int = 0
+  private var activeSession: MonitorSession?
+
+  deinit {
+    if let old = activeSession { queue.async { old.cancel() } }
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    activeGeneration += 1
+    let gen = activeGeneration
+    stopActiveSession()
+    eventSink = events
+    let session = MonitorSession(queue: queue, generation: gen) { [weak self] emittedGen, payload in
+      DispatchQueue.main.async {
+        guard let self, self.activeGeneration == emittedGen else { return }
+        self.eventSink?(payload)
+      }
+    }
+    activeSession = session
+    queue.async { session.start() }
     return nil
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    activeGeneration += 1
     eventSink = nil
-    monitor?.cancel()
-    monitor = nil
+    stopActiveSession()
     return nil
   }
 
-  private static func classify(_ path: NWPath) -> String {
-    guard path.status == .satisfied else { return "offline" }
-    if path.usesInterfaceType(.cellular) || path.isExpensive {
-      return "metered"
-    }
-    return "unmetered"
+  private func stopActiveSession() {
+    guard let old = activeSession else { return }
+    activeSession = nil
+    queue.async { old.cancel() }
   }
 }
