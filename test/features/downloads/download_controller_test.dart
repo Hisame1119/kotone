@@ -7,7 +7,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ytm_lyrics_ios/core/app_message.dart';
 import 'package:ytm_lyrics_ios/core/diagnostics/device_log.dart';
+import 'package:ytm_lyrics_ios/core/network/network_status.dart';
 import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
@@ -446,14 +448,66 @@ class _GatedFetcher {
   }
 }
 
+/// Fetcher whose [slow] songs trickle until they are removed from the set.
+/// Other songs arrive at once; [steady] ones trickle above the speed limit.
+class _TrickleFetcher {
+  final Set<String> slow = {};
+  final Set<String> steady = {};
+  final List<String> started = [];
+
+  int runs(String id) => started.where((e) => e == id).length;
+
+  Future<({Uint8List bytes, String? contentType})> call(
+    String url, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+    void Function(int, int)? onReceiveProgress,
+  }) async {
+    final isImage = url.contains('img.example');
+    final id = url.split('/').last.split('.').first;
+    if (!isImage) started.add(id);
+    var received = 0;
+    Future<void> tick(int bytes) async {
+      received += bytes;
+      onReceiveProgress?.call(received, -1);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      if (cancelToken?.isCancelled ?? false) {
+        throw DioException(
+          requestOptions: RequestOptions(path: url),
+          type: DioExceptionType.cancel,
+        );
+      }
+    }
+
+    final trickled = !isImage && slow.contains(id);
+    while (!isImage && slow.contains(id)) {
+      await tick(1);
+    }
+    if (steady.contains(id)) {
+      for (var i = 0; i < 40; i++) {
+        await tick(10000);
+      }
+    }
+    return (
+      bytes: Uint8List(trickled ? 4 : 100000),
+      contentType: isImage ? 'image/jpeg' : 'audio/mp4',
+    );
+  }
+}
+
 ProviderContainer _lyricsQueueContainer({
   required OfflineMediaStore store,
   required _CountingLyricsProvider lyricsProvider,
   required DownloadBytesFetcher fetcher,
   _FakeDownloadYtmClient? api,
+  NetworkStatus? networkStatus,
 }) {
   return ProviderContainer(
     overrides: [
+      if (networkStatus != null)
+        networkStatusServiceProvider.overrideWithValue(
+          FixedNetworkStatusService(networkStatus),
+        ),
       onlineCheckerProvider.overrideWithValue(() async => true),
       offlineMediaStoreProvider.overrideWithValue(store),
       ytmInnerTubeClientProvider.overrideWithValue(
@@ -3572,6 +3626,8 @@ void main() {
         Duration noProgress = const Duration(seconds: 10),
         Duration overall = const Duration(seconds: 10),
         Duration saveSlow = const Duration(seconds: 60),
+        Duration slowWindow = const Duration(seconds: 60),
+        int slowBytesPerSecond = 4000,
         List<Duration> retryDelays = const [
           Duration(seconds: 30),
           Duration(seconds: 30),
@@ -3583,6 +3639,10 @@ void main() {
         final prevOverall = downloadAudioOverallDeadlineDuration;
         final prevSaveSlow = downloadSaveSlowLogDuration;
         final prevRetry = downloadSmartRetryDelays;
+        final prevSlowWindow = downloadSlowWindowDuration;
+        final prevSlowBytes = downloadSlowBytesPerSecond;
+        downloadSlowWindowDuration = slowWindow;
+        downloadSlowBytesPerSecond = slowBytesPerSecond;
         downloadResolveDeadlineDuration = resolve;
         downloadAudioNoProgressDeadlineDuration = noProgress;
         downloadAudioOverallDeadlineDuration = overall;
@@ -3594,6 +3654,8 @@ void main() {
           downloadAudioOverallDeadlineDuration = prevOverall;
           downloadSaveSlowLogDuration = prevSaveSlow;
           downloadSmartRetryDelays = prevRetry;
+          downloadSlowWindowDuration = prevSlowWindow;
+          downloadSlowBytesPerSecond = prevSlowBytes;
         });
       }
 
@@ -3768,6 +3830,232 @@ void main() {
           label: 'manual after overall deadline',
         );
         expect(state().activeTasks['smart_trickle']?.isRetryWaiting, isTrue);
+      });
+
+      group('とても遅い受信（#310）', () {
+        ({
+          _TrickleFetcher fetcher,
+          DownloadController dl,
+          DownloadsState Function() state,
+        })
+        setUpSlow({
+          Set<String> slow = const {},
+          Duration retryDelay = const Duration(seconds: 30),
+          NetworkStatus? networkStatus,
+        }) {
+          useShortDeadlines(
+            slowWindow: const Duration(milliseconds: 120),
+            overall: const Duration(seconds: 30),
+            retryDelays: [retryDelay, retryDelay, retryDelay],
+          );
+          final fetcher = _TrickleFetcher()..slow.addAll(slow);
+          final container = _lyricsQueueContainer(
+            store: InMemoryOfflineMediaStore(),
+            lyricsProvider: _CountingLyricsProvider()..returnNull = true,
+            fetcher: fetcher.call,
+            networkStatus: networkStatus,
+          );
+          addTearDown(container.dispose);
+          return (
+            fetcher: fetcher,
+            dl: container.read(downloadControllerProvider.notifier),
+            state: () => container.read(downloadControllerProvider),
+          );
+        }
+
+        const settle = Duration(milliseconds: 400);
+
+        for (final priority in [
+          DownloadPriority.smart,
+          DownloadPriority.manual,
+        ]) {
+          test('遅い曲を中断して他の曲を終え、後で取り直す（${priority.name}）', () async {
+            final t = setUpSlow(
+              slow: {'s'},
+              retryDelay: const Duration(milliseconds: 600),
+            );
+            await t.dl.downloadTracks([
+              tr('s'),
+              tr('a'),
+              tr('b'),
+            ], priority: priority);
+            await _waitFor(
+              () => t.state().isDownloaded('a') && t.state().isDownloaded('b'),
+              label: 'others while one trickles',
+            );
+            final task = t.state().activeTasks['s']!;
+            expect(task.isRetryWaiting, isTrue);
+            expect(task.retryCount, 1);
+            expect(task.priority, priority);
+            expect(t.fetcher.started, ['s', 'a', 'b']);
+
+            t.fetcher.slow.clear();
+            await _waitFor(
+              () => t.state().isDownloaded('s'),
+              label: 'slow song retried',
+            );
+            expect(t.fetcher.runs('s'), 2);
+          });
+        }
+
+        test('3 回の再試行後も遅ければ失敗として残り、手動でやり直せる', () async {
+          final t = setUpSlow(
+            slow: {'s'},
+            retryDelay: const Duration(milliseconds: 40),
+          );
+          await t.dl.downloadTracks([tr('s')]);
+          for (var round = 1; round <= 4; round++) {
+            await _waitFor(
+              () => t.fetcher.runs('s') == round,
+              label: 'run $round',
+            );
+            // Queued later, and finishing fast resets the slow streak.
+            await t.dl.downloadTracks([tr('f$round')]);
+            await _waitFor(
+              () => t.state().isDownloaded('f$round'),
+              label: 'fast song $round',
+            );
+          }
+          final failed = t.state().activeTasks['s']!;
+          expect(failed.status, DownloadTaskStatus.failed);
+          expect(failed.errorMessage?.kind, AppMessageKind.communicationError);
+
+          t.fetcher.slow.clear();
+          await t.dl.downloadTrack(tr('s'));
+          await _waitFor(
+            () => t.state().isDownloaded('s'),
+            label: 'manual retry after failure',
+          );
+        });
+
+        test('始められる曲が無ければ中断しない（再試行待ち・Wi-Fi 待ちは数えない）', () async {
+          final t = setUpSlow(
+            slow: {'s'},
+            networkStatus: NetworkStatus.metered,
+          );
+          await _waitFor(() => t.state().isLoaded, label: 'loaded');
+          await t.dl.downloadTracks([
+            tr('held'),
+          ], priority: DownloadPriority.smart);
+          await t.dl.downloadTracks([tr('s')]);
+          await Future<void>.delayed(settle);
+          expect(t.state().smartHold, SmartDownloadHoldReason.waitingForWifi);
+          expect(t.state().isRunning('s'), isTrue);
+
+          // 's' now waits for its retry, so it must not push out 's2'.
+          t.fetcher.slow.add('s2');
+          await t.dl.downloadTracks([tr('s2')]);
+          await _waitFor(
+            () => t.fetcher.runs('s2') == 1,
+            label: 'second slow song',
+          );
+          expect(t.state().activeTasks['s']!.isRetryWaiting, isTrue);
+          await Future<void>.delayed(settle);
+          expect(t.state().isRunning('s2'), isTrue);
+          expect(t.fetcher.started, ['s', 's2']);
+        });
+
+        test('下限以上の速さで届く曲は中断しない', () async {
+          final t = setUpSlow();
+          t.fetcher.steady.add('steady');
+          await t.dl.downloadTracks([tr('steady'), tr('next')]);
+          await _waitFor(
+            () => t.state().isDownloaded('next'),
+            label: 'next after steady',
+          );
+          expect(t.state().isDownloaded('steady'), isTrue);
+          expect(t.fetcher.started, ['steady', 'next']);
+        });
+
+        test('3 回続けて遅ければ中断をやめ、速い完了で元に戻る', () async {
+          final t = setUpSlow(slow: {'s1', 's2', 's3', 's4', 's5', 's6'});
+          await t.dl.downloadTracks([
+            for (final id in ['s1', 's2', 's3', 's4', 's5', 'fast', 's6'])
+              tr(id),
+            tr('last'),
+          ]);
+          await _waitFor(() => t.fetcher.runs('s4') == 1, label: 's4 started');
+          await Future<void>.delayed(settle);
+          expect(t.state().isRunning('s4'), isTrue);
+
+          // A completion below the limit keeps the interruption off.
+          t.fetcher.slow.remove('s4');
+          await _waitFor(() => t.fetcher.runs('s5') == 1, label: 's5 started');
+          expect(t.state().isDownloaded('s4'), isTrue);
+          await Future<void>.delayed(settle);
+          expect(t.state().isRunning('s5'), isTrue);
+
+          t.fetcher.slow.remove('s5');
+          await _waitFor(
+            () => t.state().isDownloaded('last'),
+            label: 'interruption is back after a fast song',
+          );
+          expect(t.state().isDownloaded('fast'), isTrue);
+          expect(t.state().activeTasks['s6']!.isRetryWaiting, isTrue);
+        });
+
+        test('スマートがオフの間に遅さで中断したスマートは再試行しない', () async {
+          final t = setUpSlow(slow: {'s'});
+          await _waitFor(() => t.state().isLoaded, label: 'loaded');
+          await t.dl.downloadTracks([
+            tr('s'),
+          ], priority: DownloadPriority.smart);
+          await _waitFor(() => t.fetcher.runs('s') == 1, label: 's started');
+          await t.dl.setSmartDownloadsEnabled(false);
+          await t.dl.downloadTrack(tr('m'));
+          await _waitFor(
+            () => t.state().isDownloaded('m'),
+            label: 'manual song after the slow smart one',
+          );
+          expect(t.state().activeTasks['s']!.status, DownloadTaskStatus.failed);
+        });
+
+        test('手動の再試行待ちは画像取得を止めず、単曲の再指定ですぐ始まる', () async {
+          final t = setUpSlow(slow: {'s'});
+          await t.dl.downloadTrack(tr('s'));
+          await t.dl.saveCollection(
+            id: 'PL_slow',
+            title: 'Slow',
+            isPlaylist: true,
+            tracks: [tr('a')],
+            artworkUrl: 'https://img.example/cover.jpg',
+          );
+          await _waitFor(
+            () => t.state().offlineImageUrls.isNotEmpty,
+            label: 'collection image while the slow song waits',
+          );
+          expect(t.state().activeTasks['s']!.isRetryWaiting, isTrue);
+
+          t.fetcher.slow.clear();
+          await t.dl.downloadTrack(tr('s'));
+          await _waitFor(
+            () => t.state().isDownloaded('s'),
+            label: 'immediate restart',
+          );
+        });
+
+        test('キュー表示は同じ優先順位の中で再試行待ちを後ろに置く', () {
+          DownloadProgress task(String id, int sequence, {DateTime? retryAt}) =>
+              DownloadProgress(
+                track: tr(id),
+                status: DownloadTaskStatus.queued,
+                progress: 0,
+                priority: DownloadPriority.manual,
+                sequence: sequence,
+                retryAt: retryAt,
+              );
+          final state = DownloadsState(
+            activeTasks: {
+              's': task('s', 1, retryAt: DateTime(2030)),
+              'a': task('a', 2),
+              'b': task('b', 3),
+            },
+          );
+          expect(
+            [for (final e in state.downloadQueue) e.task.track.videoId],
+            ['a', 'b', 's'],
+          );
+        });
       });
 
       test('保存局面は期限で失敗にせず、長引けば診断ログだけ残して枠を保持する', () async {
