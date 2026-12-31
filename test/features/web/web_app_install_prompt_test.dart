@@ -916,8 +916,13 @@ void main() {
     );
 
     testWidgets(
-      'Station like button and double-tap open install dialog without showing heart feedback',
+      'Station rail like button, double-tap, and more menu like open install dialog without showing heart feedback',
       (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
         final backend = _FakeAudioBackend();
         addTearDown(backend.dispose);
         final container = ProviderContainer(
@@ -946,28 +951,43 @@ void main() {
             .openAndPlay(_sampleStation);
         await tester.pump(const Duration(seconds: 1));
 
-        final likeBtn = find.byKey(const Key('station_like_btn'));
-        if (likeBtn.evaluate().isNotEmpty) {
-          await tester.tap(likeBtn);
-          await tester.pumpAndSettle();
-          expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
-          await tester.tap(
-            find.byKey(const Key('web_install_dialog_close_btn')),
-          );
-          await tester.pumpAndSettle();
-        }
+        // 1. Right-rail like button (unconditional assertion)
+        final likeBtn = find.byKey(const Key('station_rail_like_btn'));
+        expect(likeBtn, findsOneWidget);
+        await tester.tap(likeBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('web_install_dialog_close_btn')));
+        await tester.pumpAndSettle();
+
+        // 2. Double-tap on stage opens install dialog with NO heart feedback animation
+        final tapArea = find.byKey(const Key('station_video_tap_area'));
+        expect(tapArea, findsOneWidget);
+        await tester.tap(tapArea);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tap(tapArea);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
+        expect(
+          find.byKey(const Key('station_like_feedback_indicator')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('web_install_dialog_close_btn')));
+        await tester.pumpAndSettle();
+
+        // 3. Station "..." menu like item (unconditional assertion)
         final moreBtn = find.byKey(const Key('station_more_btn'));
-        if (moreBtn.evaluate().isNotEmpty) {
-          await tester.tap(moreBtn);
-          await tester.pumpAndSettle();
-          await tester.tap(find.byKey(const Key('station_menu_like')));
-          await tester.pumpAndSettle();
-          expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
-          await tester.tap(
-            find.byKey(const Key('web_install_dialog_close_btn')),
-          );
-          await tester.pumpAndSettle();
-        }
+        expect(moreBtn, findsOneWidget);
+        await tester.tap(moreBtn);
+        await tester.pumpAndSettle();
+        final menuLike = find.byKey(const Key('station_menu_like'));
+        expect(menuLike, findsOneWidget);
+        await tester.tap(menuLike);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('web_install_dialog_close_btn')));
+        await tester.pumpAndSettle();
+
         await tester.pump(const Duration(seconds: 2));
         expect(container.read(playerControllerProvider).likedVideoIds, isEmpty);
       },
@@ -1012,6 +1032,121 @@ void main() {
         await tester.pump();
         expect(launchedUrls.last.uri, kKotoneDownloadPageUri);
         expect(launchedUrls.last.webOnlyWindowName, '_blank');
+      },
+    );
+
+    testWidgets(
+      'Library web notice, player top bar, and install dialog hold at 360pt, Arabic RTL, textScale 1.3, and 915x412 without overflow',
+      (tester) async {
+        final scenarios = [
+          (size: const Size(360, 800), locale: const Locale('ja'), scale: 1.3),
+          (size: const Size(360, 800), locale: const Locale('ar'), scale: 1.3),
+          (size: const Size(360, 800), locale: const Locale('de'), scale: 1.3),
+          (size: const Size(915, 412), locale: const Locale('ar'), scale: 1.3),
+        ];
+
+        for (final s in scenarios) {
+          tester.view.physicalSize = s.size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          // 1. LibraryScreen web notice + Get app button
+          await tester.pumpWidget(
+            wrap(const LibraryScreen(), locale: s.locale, textScale: s.scale),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final libBtn = find.byKey(const Key('library_web_get_app_btn'));
+          expect(libBtn, findsOneWidget);
+          expect(
+            tester.getSize(libBtn).height,
+            greaterThanOrEqualTo(kMinTapTarget),
+          );
+
+          // 2. FullScreenPlayerScreen top bar (portrait 360pt & wide 915x412) + install dialog
+          final backend = _FakeAudioBackend();
+          addTearDown(backend.dispose);
+          final container = ProviderContainer(
+            overrides: [
+              audioBackendProvider.overrideWithValue(backend),
+              authCredentialStoreProvider.overrideWithValue(_TestAuthStore()),
+              offlineMediaStoreProvider.overrideWithValue(
+                InMemoryOfflineMediaStore(),
+              ),
+              ytmInnerTubeClientProvider.overrideWithValue(_FakeApiClient()),
+              lyricsRepositoryProvider.overrideWithValue(
+                LyricsRepository(providers: const []),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          await tester.runAsync(
+            () => container
+                .read(playerControllerProvider.notifier)
+                .playTrack(
+                  _sampleTrack,
+                  queue: const [_sampleTrack],
+                  overrideStreamUrl: 'https://example.invalid/audio.m4a',
+                ),
+          );
+
+          await tester.pumpWidget(
+            wrap(
+              const FullScreenPlayerScreen(),
+              container: container,
+              locale: s.locale,
+              textScale: s.scale,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(tester.takeException(), isNull);
+
+          final dlBtn = find.byKey(const Key('player_download_app_btn'));
+          final moreBtn = find.byKey(const Key('player_more_btn'));
+          expect(dlBtn, findsOneWidget);
+          expect(moreBtn, findsOneWidget);
+          expect(
+            tester.getSize(dlBtn).width,
+            greaterThanOrEqualTo(kMinTapTarget),
+          );
+          expect(
+            tester.getSize(dlBtn).height,
+            greaterThanOrEqualTo(kMinTapTarget),
+          );
+          // Adjacent to "..." in both LTR (left of more) and RTL (right of more)
+          final gap = s.locale.languageCode == 'ar'
+              ? (tester.getTopLeft(dlBtn).dx - tester.getTopRight(moreBtn).dx)
+                    .abs()
+              : (tester.getTopRight(dlBtn).dx - tester.getTopLeft(moreBtn).dx)
+                    .abs();
+          expect(gap, lessThanOrEqualTo(1.0));
+
+          // 3. Install dialog opened under the same viewport/RTL/textScale
+          await tester.tap(find.byKey(const Key('player_like_btn')));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('web_install_dialog')), findsOneWidget);
+          expect(
+            tester
+                .getSize(find.byKey(const Key('web_install_dialog_close_btn')))
+                .height,
+            greaterThanOrEqualTo(kMinTapTarget),
+          );
+          expect(
+            tester
+                .getSize(
+                  find.byKey(const Key('web_install_dialog_download_btn')),
+                )
+                .height,
+            greaterThanOrEqualTo(kMinTapTarget),
+          );
+          await tester.tap(
+            find.byKey(const Key('web_install_dialog_close_btn')),
+          );
+          await tester.pumpAndSettle();
+        }
       },
     );
 

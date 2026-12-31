@@ -756,8 +756,8 @@ export function createWebServer({
     res.on('close', abortUpstream);
 
     try {
-      // Never follow redirects automatically so Cookie/Authorization cannot be
-      // forwarded to another host or non-HTTPS destination.
+      // Never follow redirects automatically so proxied InnerTube POSTs stay
+      // on the allowlisted upstream host and cannot be redirected elsewhere.
       const upstream = await fetchImpl(targetUrl, {
         method: 'POST',
         headers,
