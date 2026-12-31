@@ -4993,6 +4993,47 @@ void main() {
       );
       expect(short.artSize, 96);
       expect(short.needsScroll, isTrue);
+
+      // Wide 16:9 video frame caps width at 960pt, fits height, and stays inside hinge left pane.
+      final ipad = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1590, 1192),
+        safePadding: EdgeInsets.zero,
+      );
+      expect(ipad.videoFrameSize.width, closeTo(960, 0.5));
+      expect(ipad.videoFrameSize.height, closeTo(540, 0.5));
+      expect(
+        phone.videoFrameSize.width / phone.videoFrameSize.height,
+        closeTo(16 / 9, 0.01),
+      );
+      expect(
+        phone.nonArtworkHeight + phone.videoFrameSize.height,
+        lessThanOrEqualTo(412),
+      );
+      const hinge = Rect.fromLTWH(540, 0, 34, 720);
+      final hinged = PlayerArtworkLayout.wideMetrics(
+        viewportSize: const Size(1114, 720),
+        safePadding: EdgeInsets.zero,
+        hinge: hinge,
+      );
+      expect(hinged.videoFrameSize.width, lessThanOrEqualTo(hinge.left - 48));
+      final wideVideoRect = PlayerArtworkLayout.computeExpandedArtworkRect(
+        viewportSize: const Size(1114, 720),
+        safePadding: EdgeInsets.zero,
+        layoutClass: AppLayoutClass.wide,
+        hinge: hinge,
+        wideVideo: true,
+      );
+      expect(wideVideoRect.width, closeTo(hinged.videoFrameSize.width, 0.1));
+      expect(wideVideoRect.center.dx, closeTo(hinge.left / 2, 0.1));
+      expect(
+        wideVideoRect.center.dy,
+        closeTo(
+          PlayerArtworkLayout.artworkHeaderHeight +
+              hinged.topGap +
+              hinged.videoFrameSize.height / 2,
+          0.1,
+        ),
+      );
     });
 
     testWidgets('phone landscape 915x412 (on) fits player, lyrics and queue', (

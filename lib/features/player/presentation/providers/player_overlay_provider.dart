@@ -210,9 +210,18 @@ class PlayerArtworkLayout {
     final artSize = math
         .min(currentSize, availableForArtwork)
         .clamp(96.0, 356.0);
+    final videoHeadroom = compact ? 0.0 : 24.0;
+    final maxVideoHeight = math.max(
+      artSize,
+      paneHeight - nonArtworkHeight - videoHeadroom,
+    );
+    final maxVideoWidth = math.max(0.0, math.min(960.0, leftPaneWidth - 48.0));
+    final videoWidth = math.min(maxVideoWidth, maxVideoHeight * (16.0 / 9.0));
+    final videoFrameSize = Size(videoWidth, videoWidth * (9.0 / 16.0));
 
     return WidePlayerMetrics(
       artSize: artSize,
+      videoFrameSize: videoFrameSize,
       compact: compact,
       topGap: topGap,
       titleGap: titleGap,
@@ -258,6 +267,7 @@ class PlayerArtworkLayout {
     bool forceLandscape = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
+    bool wideVideo = false,
   }) {
     final resolvedLayout =
         layoutClass ??
@@ -293,6 +303,20 @@ class PlayerArtworkLayout {
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
     );
+    if (wideVideo) {
+      final frame = metrics.videoFrameSize;
+      final centerX = safePadding.left + metrics.leftPaneWidth / 2;
+      final centerY =
+          safePadding.top +
+          artworkHeaderHeight +
+          metrics.topGap +
+          frame.height / 2;
+      return Rect.fromCenter(
+        center: Offset(centerX, centerY),
+        width: frame.width,
+        height: frame.width,
+      );
+    }
     final artSize = metrics.artSize;
     // 左ペインの中央。ヒンジがあるときは左画面の中央になる
     final left = safePadding.left + (metrics.leftPaneWidth - artSize) / 2;
@@ -339,6 +363,7 @@ class PlayerArtworkLayout {
 class WidePlayerMetrics {
   const WidePlayerMetrics({
     required this.artSize,
+    required this.videoFrameSize,
     required this.compact,
     required this.topGap,
     required this.titleGap,
@@ -353,6 +378,9 @@ class WidePlayerMetrics {
   });
 
   final double artSize;
+
+  /// Exact 16:9 video stage size fitting the wide left pane (up to 960pt wide).
+  final Size videoFrameSize;
 
   /// 高さが低いときの詰めた配置かどうか。
   final bool compact;

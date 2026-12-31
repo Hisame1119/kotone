@@ -39,8 +39,7 @@ class VideoSurfaceLeaseState {
   final bool appResumed;
 
   /// Foreground UI surface visibility driven exclusively by active UI leases
-  /// (full sheet, collapsed overlay, and wide layout drop leases; app
-  /// backgrounding does not).
+  /// (full sheet and collapsed overlay drop leases; app backgrounding does not).
   bool get isVisible => leases.isNotEmpty;
 
   VideoSurfaceLeaseState copyWith({Set<String>? leases, bool? appResumed}) {

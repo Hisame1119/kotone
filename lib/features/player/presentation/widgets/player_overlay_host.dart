@@ -15,11 +15,13 @@ import '../../../../app/floating_glass_nav_bar.dart';
 import '../../../../app/nav_bar_scroll_tracker.dart';
 import '../../../../app/ui_motion.dart';
 import '../../../../core/platform/tv_platform.dart';
+import '../../../../core/platform/web_runtime.dart';
 import '../../../cast/presentation/cast_sheet.dart';
 import '../../../downloads/presentation/providers/download_providers.dart';
 import '../../../lyrics/presentation/providers/lyrics_providers.dart';
 import '../../../tv/presentation/widgets/tv_focus_theme.dart';
 import '../../../tv/presentation/widgets/tv_nav_rail.dart';
+import '../../../ytm/domain/video_pairing_models.dart';
 import '../../../ytm/presentation/widgets/ytm_artwork.dart';
 import '../providers/player_overlay_provider.dart';
 import '../providers/player_providers.dart';
@@ -310,6 +312,11 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               : (showsSubNav && _subNavCollapsed));
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
     final videoThumbnail = ref.watch(videoThumbnailEnabledProvider);
+    final activeMediaMode = ref.watch(
+      playerControllerProvider.select((s) => s.activeMediaMode),
+    );
+    final videoSupported =
+        !isWebRuntime && ref.watch(videoBackendProvider).isSupported;
     final surface = context.kotoneTheme;
 
     if (currentTrack == null && _expandController.value > 0) {
@@ -386,6 +393,10 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
               AppLayout.canLockOrientation(windowSize: windowSize),
               forceLandscape: isTvMode,
             );
+            final wideVideo =
+                layoutClass.isWide &&
+                videoSupported &&
+                activeMediaMode == PlayerMediaMode.video;
             final expandedArtRect =
                 PlayerArtworkLayout.computeExpandedArtworkRect(
                   viewportSize: viewportSize,
@@ -397,6 +408,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                     MediaQuery.displayFeaturesOf(context),
                     viewportSize,
                   ),
+                  wideVideo: wideVideo,
                 );
 
             final sourceRect = _toHostRect(overlay.flightSourceRect);
@@ -450,8 +462,8 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                       ((dismiss - 0.88) / 0.10).clamp(0.0, 1.0),
                     )!;
             }
-            // The wide layout shows the cover in the full player, too.
-            final showsFlyingVideo = videoThumbnail && !layoutClass.isWide;
+            final showsFlyingVideo = videoThumbnail;
+            final morphToVideoAspect = showsFlyingVideo || wideVideo;
             final sheetSlideY = sourceRect != null
                 ? (1.0 - curved) *
                       (viewportSize.height -
@@ -735,7 +747,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                   if (currentTrack != null && progress > 0.0 && progress < 1.0)
                     Positioned.fromRect(
                       key: const ValueKey('overlay_flying_artwork'),
-                      rect: showsFlyingVideo
+                      rect: morphToVideoAspect
                           ? Rect.fromCenter(
                               center: flyingRect.center,
                               width: flyingRect.width,
