@@ -11,6 +11,7 @@ import '../features/settings/presentation/providers/keep_screen_on_provider.dart
 import '../features/tv/auth/tv_login_link.dart';
 import '../features/tv/presentation/widgets/tv_focus_theme.dart';
 import '../features/update/presentation/widgets/update_check_host.dart';
+import '../features/ytm/presentation/widgets/web_link_launch_host.dart';
 import '../l10n/app_l10n.dart';
 import '../l10n/app_locale_resolution.dart';
 import 'app_theme.dart';
@@ -71,16 +72,18 @@ class YtmLyricsApp extends ConsumerWidget {
                   child: UpdateCheckHost(
                     child: TvLoginLinkHost(
                       child: IosDiscordPairLinkHost(
-                        child: Stack(
-                          children: [
-                            if (child != null)
-                              StartupSplashThumbnailScope(
-                                tracker: splashThumbnailTracker,
-                                child: child,
-                              ),
-                            const StartupSplashOverlay(),
-                            const FrameTimingOverlay(),
-                          ],
+                        child: WebLinkLaunchHost(
+                          child: Stack(
+                            children: [
+                              if (child != null)
+                                StartupSplashThumbnailScope(
+                                  tracker: splashThumbnailTracker,
+                                  child: child,
+                                ),
+                              const StartupSplashOverlay(),
+                              const FrameTimingOverlay(),
+                            ],
+                          ),
                         ),
                       ),
                     ),
