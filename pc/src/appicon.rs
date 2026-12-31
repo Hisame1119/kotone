@@ -55,7 +55,7 @@ pub struct Variant {
     /// patches, and a plain bitmap is the form every reader of icons handles.
     ico: &'static [u8],
     /// A 128 px square of it filled to the edges, for a badge cut to a circle (Discord's
-    /// card): the website serves the same file, at [`Variant::badge_url`].
+    /// card): Discord loads the same file from [`Variant::badge_url`].
     pub badge: &'static [u8],
 }
 
@@ -154,8 +154,10 @@ pub static ALL: &[Variant] = &[
     variant!("kotone_k3_mono", Style::K3, || crate::tr!("settings-app-icon-color-mono")),
 ];
 
-/// Where the website serves the icons' badges (`site/badge`).
-const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
+/// Where Discord loads the icons' badges from: `site/badge` on this public repository's
+/// main branch. Released versions keep using this address, so do not move or rename the
+/// folder or its files.
+const BADGE_BASE: &str = "https://raw.githubusercontent.com/Hisame1119/kotone/main/pc/site/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
     if id == "kotone_ytm_sunset" {
