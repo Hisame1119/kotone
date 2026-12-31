@@ -88,9 +88,14 @@ String? sanitizeTvArtworkUrl(String? raw) {
 
 /// Root app for the iOS external display Flutter engine (`tvDisplayMain`).
 class AirPlayTvApp extends StatefulWidget {
-  const AirPlayTvApp({super.key, this.channel});
+  const AirPlayTvApp({
+    super.key,
+    this.channel,
+    @visibleForTesting this.clockMs,
+  });
 
   final MethodChannel? channel;
+  final int Function()? clockMs;
 
   @override
   State<AirPlayTvApp> createState() => _AirPlayTvAppState();
@@ -104,8 +109,10 @@ class _AirPlayTvAppState extends State<AirPlayTvApp>
   AirPlayTvViewData _data = const AirPlayTvViewData();
   int _baseMs = 0;
   int _baseAtMs = 0;
+  double _speed = 1.0;
 
   MethodChannel get _channel => widget.channel ?? _tvDisplayScreenChannel;
+  int get _nowMs => widget.clockMs?.call() ?? _clock.elapsedMilliseconds;
 
   @override
   void initState() {
@@ -132,8 +139,10 @@ class _AirPlayTvAppState extends State<AirPlayTvApp>
   }
 
   void _advancePosition() {
-    final now = _clock.elapsedMilliseconds;
-    final next = _data.playing ? _baseMs + (now - _baseAtMs) : _baseMs;
+    final now = _nowMs;
+    final next = _data.playing
+        ? _baseMs + ((now - _baseAtMs) * _speed).round()
+        : _baseMs;
     if (_position.value != next) {
       _position.value = next;
     }
@@ -174,8 +183,12 @@ class _AirPlayTvAppState extends State<AirPlayTvApp>
         final playing = raw['playing'] == true;
         final paused = raw['paused'] == true;
         final offset = (raw['offset'] as num?)?.toInt() ?? 0;
+        final rawSpeed = (raw['speed'] as num?)?.toDouble();
+        _speed = rawSpeed != null && rawSpeed.isFinite && rawSpeed > 0
+            ? rawSpeed.clamp(0.25, 4.0)
+            : 1.0;
         _baseMs = ms;
-        _baseAtMs = _clock.elapsedMilliseconds;
+        _baseAtMs = _nowMs;
         _position.value = ms;
         if (playing != _data.playing ||
             paused != _data.paused ||

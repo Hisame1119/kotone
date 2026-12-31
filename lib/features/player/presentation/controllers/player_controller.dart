@@ -3095,6 +3095,22 @@ class PlayerController extends Notifier<PlayerQueueState> {
       }
       return;
     }
+    if (_videoRecovery != null && state.isUsingVideoBackend) {
+      if (_videoPlaybackWanted) {
+        _userPlaybackActionSerial++;
+        _awaitingInitialPlayback = false;
+        _blockBackgroundVideoResume(
+          _BackgroundVideoResumeBlockReason.userPaused,
+        );
+        await _pauseVideo();
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.paused,
+          isLoadingStream: false,
+        );
+        unawaited(_syncExternalMediaSession(force: true));
+      }
+      return;
+    }
     if (_isStartingAfterHandoff) {
       _userPlaybackActionSerial++;
       _playbackStartWatchdog?.cancel();

@@ -156,6 +156,9 @@ final class TvDisplayBridge: NSObject {
     log(
       "scene connect \(Int(size.width))x\(Int(size.height)) scale=\(windowScene.screen.scale) enabled=\(isEnabled)"
     )
+    if let previous = connectedDelegate, previous !== delegate {
+      stopScreen()
+    }
     connectedDelegate = delegate
     connectedScene = windowScene
     if isEnabled {

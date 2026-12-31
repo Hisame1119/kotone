@@ -8,6 +8,7 @@ import '../../player/domain/player_models.dart';
 import '../../player/presentation/providers/playback_owner_provider.dart';
 import '../../player/presentation/providers/player_providers.dart';
 import '../../settings/presentation/providers/app_locale_provider.dart';
+import '../../settings/presentation/providers/playback_speed_provider.dart';
 import '../data/airplay_display_bridge.dart';
 import 'cast_providers.dart';
 
@@ -44,14 +45,19 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
 
   late AirPlayDisplayBridge _bridge;
   StreamSubscription<AirPlayDisplayStatus>? _statusSub;
+  ValueNotifier<int>? _positionNotifier;
   Timer? _positionTimer;
   bool _watchingAirPlayAfterLock = false;
+  int? _lastSentPositionMs;
 
   @override
   AirPlayDisplayStatus build() {
     _watchingAirPlayAfterLock = false;
+    _lastSentPositionMs = null;
     _statusSub?.cancel();
     _statusSub = null;
+    _positionNotifier?.removeListener(_onPositionNotifierChanged);
+    _positionNotifier = null;
     _positionTimer?.cancel();
     _positionTimer = null;
 
@@ -61,6 +67,9 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
 
     _bridge = ref.watch(airPlayDisplayBridgeProvider);
     _statusSub = _bridge.statusChanges.listen(_onStatus);
+    final positionNotifier = ref.watch(playerPositionNotifierProvider);
+    _positionNotifier = positionNotifier;
+    positionNotifier.addListener(_onPositionNotifierChanged);
 
     ref
       ..listen(
@@ -71,18 +80,33 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
           if (state.externalScreenShowing) _sendSong();
         },
       )
-      ..listen(playerControllerProvider.select((s) => s.status), (_, status) {
-        if (status == PlayerPlaybackStatus.paused ||
-            status == PlayerPlaybackStatus.idle) {
-          _watchingAirPlayAfterLock = false;
-        }
+      ..listen(
+        playerControllerProvider.select(
+          (s) =>
+              (s.status, s.usesVideoLyricsTiming, s.activeVideoLyricsOffsetMs),
+        ),
+        (prev, next) {
+          final status = next.$1;
+          if (status == PlayerPlaybackStatus.paused ||
+              status == PlayerPlaybackStatus.idle) {
+            _watchingAirPlayAfterLock = false;
+          }
+          if (state.externalScreenShowing) _sendPosition();
+        },
+      )
+      ..listen(
+        lyricsSettingsProvider.select(
+          (s) => (s.globalOffsetMs, s.offsetMs, s.videoOffsetMs),
+        ),
+        (_, _) {
+          if (state.externalScreenShowing) _sendPosition();
+        },
+      )
+      ..listen(playbackSpeedProvider, (_, _) {
         if (state.externalScreenShowing) _sendPosition();
       })
-      ..listen(lyricsSettingsProvider.select((s) => s.effectiveOffsetMs), (
-        _,
-        _,
-      ) {
-        if (state.externalScreenShowing) _sendPosition();
+      ..listen(playbackOwnerProvider, (_, _) {
+        if (state.externalScreenShowing) _sendSong();
       })
       ..listen(appLocaleProvider, (_, _) {
         if (state.externalScreenShowing) _sendSong();
@@ -90,6 +114,7 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
 
     _positionTimer = Timer.periodic(_positionSyncInterval, (_) {
       if (!state.externalScreenShowing) return;
+      if (ref.read(playbackOwnerProvider) != PlaybackOwner.song) return;
       if (ref.read(playerControllerProvider).isPlaying) {
         _sendPosition();
       }
@@ -98,12 +123,26 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
     ref.onDispose(() {
       _positionTimer?.cancel();
       _positionTimer = null;
+      _positionNotifier?.removeListener(_onPositionNotifierChanged);
+      _positionNotifier = null;
       unawaited(_statusSub?.cancel());
       _statusSub = null;
     });
 
     scheduleMicrotask(_enable);
     return const AirPlayDisplayStatus();
+  }
+
+  void _onPositionNotifierChanged() {
+    if (!ref.mounted || !state.externalScreenShowing) return;
+    if (ref.read(playbackOwnerProvider) != PlaybackOwner.song) return;
+    final player = ref.read(playerControllerProvider);
+    final posMs = _positionNotifier?.value ?? 0;
+    if (!player.isPlaying) {
+      if (posMs != _lastSentPositionMs) {
+        _sendPosition();
+      }
+    }
   }
 
   Future<void> _enable() async {
@@ -157,13 +196,28 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
     unawaited(ref.read(playerControllerProvider.notifier).pauseIfPlaying());
   }
 
+  int _effectiveLyricsOffsetMs(
+    PlayerQueueState player,
+    LyricsSettingsState lyricsSettings,
+  ) =>
+      lyricsSettings.effectiveOffsetMsFor(video: player.usesVideoLyricsTiming) +
+      player.activeVideoLyricsOffsetMs;
+
   void _sendSong() {
+    final localeKey = ref.read(appLocaleProvider).storageKey;
+    if (ref.read(playbackOwnerProvider) != PlaybackOwner.song) {
+      // Stations are out of scope for TV casting (#162); show idle on TV.
+      unawaited(
+        _bridge.sendSong({'title': '', 'artist': '', 'locale': localeKey}),
+      );
+      _sendPosition();
+      return;
+    }
     final player = ref.read(playerControllerProvider);
     final track = player.currentTrack;
     final document = player.lyricsOutcome?.document;
     final art = Uri.tryParse(track?.artworkUrl ?? '');
     final safeArt = art != null && art.isScheme('https') ? '$art' : null;
-    final localeKey = ref.read(appLocaleProvider).storageKey;
     unawaited(
       _bridge.sendSong({
         'title': track?.title ?? '',
@@ -177,8 +231,24 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
   }
 
   void _sendPosition() {
+    if (ref.read(playbackOwnerProvider) != PlaybackOwner.song) {
+      _lastSentPositionMs = 0;
+      unawaited(
+        _bridge.sendPosition({
+          'ms': 0,
+          'playing': false,
+          'paused': false,
+          'offset': 0,
+          'speed': 1.0,
+        }),
+      );
+      return;
+    }
     final player = ref.read(playerControllerProvider);
+    final lyricsSettings = ref.read(lyricsSettingsProvider);
     final posMs = ref.read(playerPositionNotifierProvider).value;
+    final speed = ref.read(playbackSpeedProvider);
+    _lastSentPositionMs = posMs;
     unawaited(
       _bridge.sendPosition({
         'ms': posMs,
@@ -186,7 +256,8 @@ class AirPlayController extends Notifier<AirPlayDisplayStatus> {
         'paused':
             player.currentTrack != null &&
             player.status == PlayerPlaybackStatus.paused,
-        'offset': ref.read(lyricsSettingsProvider).effectiveOffsetMs,
+        'offset': _effectiveLyricsOffsetMs(player, lyricsSettings),
+        'speed': speed,
       }),
     );
   }

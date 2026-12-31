@@ -12,10 +12,13 @@ import 'package:ytm_lyrics_ios/features/cast/presentation/airplay_controller.dar
 import 'package:ytm_lyrics_ios/features/cast/presentation/airplay_tv_screen.dart';
 import 'package:ytm_lyrics_ios/features/cast/presentation/cast_sheet.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/domain/lyrics_models.dart';
+import 'package:ytm_lyrics_ios/features/lyrics/presentation/painters/lyrics_line_painter.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/providers/lyrics_providers.dart';
 import 'package:ytm_lyrics_ios/features/lyrics/presentation/widgets/lyrics_view.dart';
 import 'package:ytm_lyrics_ios/features/player/domain/player_models.dart';
+import 'package:ytm_lyrics_ios/features/player/presentation/providers/playback_owner_provider.dart';
 import 'package:ytm_lyrics_ios/features/player/presentation/widgets/mini_player.dart';
+import 'package:ytm_lyrics_ios/features/settings/presentation/providers/playback_speed_provider.dart';
 import 'package:ytm_lyrics_ios/features/ytm/domain/ytm_models.dart';
 import 'package:ytm_lyrics_ios/l10n/app_l10n.dart';
 
@@ -333,6 +336,68 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'pushes paused seek positions, playback speed changes, and idle state while station plays',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final bridge = FakeAirPlayBridge();
+        final bench = CastBench(
+          tester,
+          airPlaySupported: true,
+          airPlayBridge: bridge,
+        );
+        try {
+          bench.container.read(airPlayControllerProvider);
+          await bench.wait();
+
+          unawaited(bench.player.playQueue([song('seek1')]));
+          await bench.wait();
+
+          bridge.emit(
+            const AirPlayDisplayStatus(
+              externalScreenShowing: true,
+              airPlayAudioActive: true,
+            ),
+          );
+          await bench.wait();
+          expect(bridge.sentPositions.last['speed'], 1.0);
+
+          // Speed changes resend immediately.
+          await bench.container
+              .read(playbackSpeedProvider.notifier)
+              .setSpeed(2.0);
+          await bench.wait();
+          expect(bridge.sentPositions.last['speed'], 2.0);
+
+          // Seeking while paused immediately updates TV position.
+          await bench.player.pauseIfPlaying();
+          await bench.wait();
+          expect(bench.state.status, PlayerPlaybackStatus.paused);
+          await bench.player.seekToMs(45000);
+          await bench.wait();
+          expect(bridge.sentPositions.last['ms'], 45000);
+          expect(bridge.sentPositions.last['paused'], isTrue);
+
+          // Station ownership switches TV to idle, and returning to song restores it.
+          bench.container
+              .read(playbackOwnerProvider.notifier)
+              .set(PlaybackOwner.station);
+          await bench.wait();
+          expect(bridge.sentSongs.last['title'], '');
+          expect(bridge.sentPositions.last['playing'], isFalse);
+
+          await bench.container
+              .read(playbackOwnerProvider.notifier)
+              .takeForSong();
+          await bench.wait();
+          expect(bridge.sentSongs.last['title'], 'Title seek1');
+        } finally {
+          bench.container.dispose();
+          await tester.pump(const Duration(seconds: 1));
+        }
+      },
+    );
   });
 
   group('AirPlayTvScreen', () {
@@ -379,6 +444,19 @@ void main() {
         expect(lyricsWidget.showTranslation, isFalse);
         expect(lyricsWidget.showTransliteration, isFalse);
         expect(lyricsWidget.showAttributionFooter, isFalse);
+
+        // Verify the actual rendered active-line font size on 1080p is >= 72px.
+        final activePainters = tester
+            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .map((w) => w.painter)
+            .whereType<LyricsLinePainter>()
+            .where((p) => p.isActiveLine)
+            .toList();
+        expect(activePainters, isNotEmpty);
+        expect(
+          activePainters.first.layoutCache.effectiveMainFontSize,
+          greaterThanOrEqualTo(72.0),
+        );
 
         // 5% margin on 1920x1080 = 96px left/right, 54px top/bottom.
         final lyricsRect = tester.getRect(
@@ -564,6 +642,95 @@ void main() {
 
         expect(find.text('Channel Track'), findsOneWidget);
         expect(find.byKey(const Key('airplay_tv_paused')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AirPlayTvApp extrapolates position using playback speed (2x and 0.5x)',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(1280, 720)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        var fakeNow = 0;
+        const channel = MethodChannel('test/tv_display_speed');
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (_) async => null);
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding
+              .instance
+              .defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null),
+        );
+
+        await tester.pumpWidget(
+          AirPlayTvApp(channel: channel, clockMs: () => fakeNow),
+        );
+        await tester.pump();
+
+        final codec = const StandardMethodCodec();
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              channel.name,
+              codec.encodeMethodCall(
+                MethodCall(
+                  'song',
+                  jsonEncode({
+                    'title': 'Speed Track',
+                    'artist': 'Artist',
+                    'locale': 'en',
+                    'lyrics': _unisonWordLyrics().toJson(),
+                  }),
+                ),
+              ),
+              (_) {},
+            );
+
+        // 2.0x speed: 400ms elapsed -> +800ms.
+        fakeNow = 1000;
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              channel.name,
+              codec.encodeMethodCall(
+                const MethodCall('position', {
+                  'ms': 10000,
+                  'playing': true,
+                  'paused': false,
+                  'offset': 0,
+                  'speed': 2.0,
+                }),
+              ),
+              (_) {},
+            );
+        await tester.pump();
+        fakeNow = 1400;
+        await tester.pump(const Duration(milliseconds: 16));
+        final lyricsView = tester.widget<LyricsView>(
+          find.byKey(const Key('airplay_tv_lyrics_view')),
+        );
+        expect(lyricsView.positionMsListenable.value, 10800);
+
+        // 0.5x speed: 400ms elapsed -> +200ms.
+        fakeNow = 2000;
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              channel.name,
+              codec.encodeMethodCall(
+                const MethodCall('position', {
+                  'ms': 20000,
+                  'playing': true,
+                  'paused': false,
+                  'offset': 0,
+                  'speed': 0.5,
+                }),
+              ),
+              (_) {},
+            );
+        await tester.pump();
+        fakeNow = 2400;
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(lyricsView.positionMsListenable.value, 20200);
       },
     );
   });
