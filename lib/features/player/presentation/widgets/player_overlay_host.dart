@@ -409,6 +409,7 @@ class _PlayerOverlayHostState extends ConsumerState<PlayerOverlayHost>
                     viewportSize,
                   ),
                   wideVideo: wideVideo,
+                  textScaler: MediaQuery.textScalerOf(context),
                 );
 
             final sourceRect = _toHostRect(overlay.flightSourceRect);

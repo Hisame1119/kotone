@@ -128,6 +128,7 @@ class PlayerArtworkLayout {
     required EdgeInsets safePadding,
     bool showWebVolumeBar = false,
     Rect? hinge,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final paneHeight = math.max(0.0, viewportSize.height - safePadding.top);
     final totalWidth = math.max(
@@ -178,13 +179,22 @@ class PlayerArtworkLayout {
     // 歌詞・キュー・関連のボタン列。見た目のピルは 36 だが、タップ領域を
     // kMinTapTarget（44）にしているため列の高さは 44。
     const actionBarHeight = kMinTapTarget;
-    const scrubBarHeight = 44.0;
+    final hasTextScale = textScaler != TextScaler.noScaling;
+    final effectiveTitleHeight = hasTextScale
+        ? math.max(
+            titleHeight,
+            textScaler.scale(22.0) * 1.25 + 5.0 + textScaler.scale(15.0) * 1.45,
+          )
+        : titleHeight;
+    final scrubBarHeight = hasTextScale
+        ? math.max(44.0, 28.0 + textScaler.scale(12.0) * 1.45)
+        : 44.0;
     const webVolumeBarHeight = 28.0;
 
     final nonArtworkHeight =
         artworkHeaderHeight +
         topGap +
-        titleHeight +
+        effectiveTitleHeight +
         titleGap +
         actionBarHeight +
         actionGap +
@@ -268,6 +278,7 @@ class PlayerArtworkLayout {
     bool showWebVolumeBar = false,
     Rect? hinge,
     bool wideVideo = false,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final resolvedLayout =
         layoutClass ??
@@ -302,6 +313,7 @@ class PlayerArtworkLayout {
       safePadding: safePadding,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
+      textScaler: textScaler,
     );
     if (wideVideo) {
       final frame = metrics.videoFrameSize;

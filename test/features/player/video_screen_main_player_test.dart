@@ -1322,16 +1322,18 @@ void main() {
         size: const Size(1590, 1192),
         queue: const [paired1],
       );
+      Future<void> tapMode(String key) async {
+        await tester.tap(find.byKey(Key(key)));
+        await _pumpFrames(tester, count: 40);
+      }
+
       expect(toggle, findsOneWidget);
       expect(stage, findsNothing);
-      await tester.tap(find.byKey(const Key('player_media_mode_video_btn')));
-      await _pumpFrames(tester, count: 40);
+      await tapMode('player_media_mode_video_btn');
       expect(stage, findsOneWidget);
-      await tester.tap(find.byKey(const Key('player_media_mode_song_btn')));
-      await _pumpFrames(tester, count: 40);
+      await tapMode('player_media_mode_song_btn');
       expect(stage, findsNothing);
-      await tester.tap(find.byKey(const Key('player_media_mode_video_btn')));
-      await _pumpFrames(tester, count: 40);
+      await tapMode('player_media_mode_video_btn');
       expect(stage, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -1408,24 +1410,48 @@ void main() {
       expect(find.byKey(const Key('player_video_stage')), findsNothing);
       expect(tester.takeException(), isNull);
 
-      await _pumpPlayer(
-        tester,
-        size: const Size(1280, 720),
-        queue: const [videoOnly],
-        videoOnlyIds: const {'vid_only_1'},
-        locale: const Locale('ar'),
-        textScale: 1.3,
-      );
-      final rtl = tester.getRect(find.byKey(const Key('player_video_stage')));
-      expect(rtl.width / rtl.height, closeTo(16 / 9, 0.02));
-      expect(
-        rtl.bottom,
-        lessThanOrEqualTo(
-          tester.getRect(find.byKey(const Key('player_capsule_scrub_bar'))).top,
-        ),
-      );
-      expect(tester.takeException(), isNull);
+      for (final (sz, sc, loc) in const [
+        (Size(1280, 720), 1.3, Locale('ar')),
+        (Size(1280, 720), 2.5, Locale('en')),
+        (Size(1133, 744), 3.0, Locale('en')),
+        (Size(915, 412), 1.3, Locale('en')),
+      ]) {
+        AppLayout.debugOverrideDisplayShortSide = sz.shortestSide;
+        AppLayout.debugOverrideCanLockOrientation = sz.shortestSide >= 600;
+        await _pumpPlayer(
+          tester,
+          size: sz,
+          queue: const [videoOnly],
+          videoOnlyIds: const {'vid_only_1'},
+          locale: loc,
+          textScale: sc,
+        );
+        final rect = tester.getRect(
+          find.byKey(const Key('player_video_stage')),
+        );
+        final target = PlayerArtworkLayout.computeExpandedArtworkRect(
+          viewportSize: sz,
+          safePadding: EdgeInsets.zero,
+          layoutClass: AppLayoutClass.wide,
+          wideVideo: true,
+          textScaler: TextScaler.linear(sc),
+        );
+        final scrubTop = tester
+            .getRect(find.byKey(const Key('player_capsule_scrub_bar')))
+            .top;
+        final playBottom = tester
+            .getRect(find.byKey(const Key('player_play_pause_semantics')))
+            .bottom;
+        expect(rect.width / rect.height, closeTo(16 / 9, 0.02));
+        expect(target.width, closeTo(rect.width, 0.5));
+        expect(target.center.dy, closeTo(rect.center.dy, 0.5));
+        expect(rect.bottom, lessThanOrEqualTo(scrubTop));
+        expect(playBottom, lessThanOrEqualTo(sz.height));
+        expect(tester.takeException(), isNull);
+      }
 
+      AppLayout.debugOverrideDisplayShortSide = 720;
+      AppLayout.debugOverrideCanLockOrientation = true;
       const hinge = Rect.fromLTWH(540, 0, 34, 720);
       await _pumpPlayer(
         tester,
@@ -1440,11 +1466,9 @@ void main() {
           ),
         ],
       );
-      final hinged = tester.getRect(
-        find.byKey(const Key('player_video_stage')),
-      );
-      expect(hinged.right, lessThanOrEqualTo(hinge.left));
-      expect(hinged.width / hinged.height, closeTo(16 / 9, 0.02));
+      final hRect = tester.getRect(find.byKey(const Key('player_video_stage')));
+      expect(hRect.right, lessThanOrEqualTo(hinge.left));
+      expect(hRect.width / hRect.height, closeTo(16 / 9, 0.02));
       expect(tester.takeException(), isNull);
     },
   );

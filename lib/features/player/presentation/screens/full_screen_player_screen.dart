@@ -2288,6 +2288,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       safePadding: safePadding,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
+      textScaler: MediaQuery.textScalerOf(context),
     );
 
     final leftPaneColumn = Column(
