@@ -610,6 +610,7 @@ class LyricsLinePainter extends CustomPainter {
     this.positionMsListenable,
     this.offsetMs = 0,
     this.enableLift = false,
+    this.simplifiedSweep = false,
   }) : super(repaint: positionMsListenable);
 
   final LyricsLineLayoutCache layoutCache;
@@ -620,6 +621,10 @@ class LyricsLinePainter extends CustomPainter {
 
   /// Whether syllables rise slightly while they light up.
   final bool enableLift;
+
+  /// When true (used on Google TV), avoids `canvas.saveLayer` offscreen passes
+  /// in line fades and single-box syllable sweeps.
+  final bool simplifiedSweep;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -750,6 +755,10 @@ class LyricsLinePainter extends CustomPainter {
     required int lineStartMs,
     required int effectiveMs,
   }) {
+    if (simplifiedSweep) {
+      glowPainter.paint(canvas, origin);
+      return;
+    }
     final elapsed = (effectiveMs - lineStartMs).clamp(0, 220);
     final t = (elapsed / 220.0).clamp(0.0, 1.0);
     if (t >= 0.999) {
@@ -852,10 +861,38 @@ class LyricsLinePainter extends CustomPainter {
           continue;
         }
 
+        final liftedBoxRect = boxRect.shift(Offset(0, liftY));
+        if (simplifiedSweep) {
+          final splitX = liftedBoxRect.left + boxWidth * progress;
+          canvas.save();
+          canvas.clipRect(
+            Rect.fromLTRB(
+              liftedBoxRect.left - 1.5,
+              liftedBoxRect.top - 6.0,
+              splitX,
+              liftedBoxRect.bottom + 6.0,
+            ),
+          );
+          entry.spanLitPainter!.paint(canvas, spanOrigin);
+          canvas.restore();
+
+          canvas.save();
+          canvas.clipRect(
+            Rect.fromLTRB(
+              splitX,
+              liftedBoxRect.top - 6.0,
+              liftedBoxRect.right + 1.5,
+              liftedBoxRect.bottom + 6.0,
+            ),
+          );
+          entry.spanDimPainter!.paint(canvas, spanOrigin);
+          canvas.restore();
+          continue;
+        }
+
         // 未発光部分と発光ワイプを完全に同じ座標へ描き、二重残像を発生させない
         entry.spanDimPainter!.paint(canvas, spanOrigin);
 
-        final liftedBoxRect = boxRect.shift(Offset(0, liftY));
         final layerRect = Rect.fromLTRB(
           liftedBoxRect.left - 24.0,
           liftedBoxRect.top - 24.0,
@@ -969,6 +1006,7 @@ class LyricsLinePainter extends CustomPainter {
         oldDelegate.isActiveLine != isActiveLine ||
         oldDelegate.offsetMs != offsetMs ||
         oldDelegate.enableLift != enableLift ||
+        oldDelegate.simplifiedSweep != simplifiedSweep ||
         oldDelegate.positionMsListenable != positionMsListenable ||
         (isActiveLine &&
             oldDelegate.effectivePositionMs != effectivePositionMs);
