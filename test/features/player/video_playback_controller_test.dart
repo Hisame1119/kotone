@@ -13,6 +13,9 @@ import 'package:ytm_lyrics_ios/core/network/online_status.dart';
 import 'package:ytm_lyrics_ios/core/platform/web_runtime.dart';
 import 'package:ytm_lyrics_ios/features/auth/domain/auth_models.dart';
 import 'package:ytm_lyrics_ios/features/auth/presentation/providers/auth_providers.dart';
+import 'package:ytm_lyrics_ios/features/cast/data/airplay_display_bridge.dart';
+import 'package:ytm_lyrics_ios/features/cast/presentation/airplay_controller.dart';
+import 'package:ytm_lyrics_ios/features/cast/presentation/cast_providers.dart';
 import 'package:ytm_lyrics_ios/features/downloads/data/offline_media_store.dart';
 import 'package:ytm_lyrics_ios/features/downloads/domain/download_models.dart';
 import 'package:ytm_lyrics_ios/features/downloads/presentation/providers/download_providers.dart';
@@ -1825,6 +1828,100 @@ void main() {
       expect(read().isPlaying, isFalse);
     });
 
+    test('pauseIfPlaying pauses active video recovery so AirPlay disconnect stays silent', () async {
+      await startVideo();
+      getStuck(PlayerPlaybackStatus.playing);
+      await _pumpMicrotasks();
+      final videoGate = videoBackend.loadGate = Completer<void>();
+      wait(5);
+      await _pumpMicrotasks(12);
+      final plays = videoBackend.playCallCount + audioBackend.playCallCount;
+
+      // Disconnecting AirPlay during active recovery calls pauseIfPlaying().
+      await ctrl().pauseIfPlaying();
+      expect(read().status, PlayerPlaybackStatus.paused);
+
+      videoGate.complete();
+      await _pumpMicrotasks(20);
+      expect(videoBackend.playCallCount + audioBackend.playCallCount, plays);
+      expect(read().isPlaying, isFalse);
+    });
+
+    test('AirPlayController sends video-mode lyrics offset (per-track video offset + pairing adjustment)', () async {
+      final statusController =
+          StreamController<AirPlayDisplayStatus>.broadcast();
+      final sentPositions = <Map<String, Object?>>[];
+      final bridge = _RecordingAirPlayBridge(
+        statusController.stream,
+        sentPositions,
+      );
+      final airPlayContainer = ProviderContainer(
+        overrides: [
+          audioBackendProvider.overrideWithValue(audioBackend),
+          videoBackendProvider.overrideWithValue(videoBackend),
+          ytmInnerTubeClientProvider.overrideWithValue(api),
+          ytmVideoStreamApiProvider.overrideWithValue(api),
+          offlineMediaStoreProvider.overrideWithValue(offlineStore),
+          tvCastEnabledProvider.overrideWithValue(true),
+          airPlaySupportedProvider.overrideWithValue(true),
+          airPlayDisplayBridgeProvider.overrideWithValue(bridge),
+        ],
+      );
+      addTearDown(() async {
+        await statusController.close();
+        airPlayContainer.dispose();
+      });
+
+      airPlayContainer.read(airPlayControllerProvider);
+      await _pumpMicrotasks();
+      statusController.add(
+        const AirPlayDisplayStatus(
+          externalScreenShowing: true,
+          airPlayAudioActive: true,
+        ),
+      );
+      await _pumpMicrotasks();
+
+      await airPlayContainer
+          .read(playerControllerProvider.notifier)
+          .playTrack(songTrack, queue: [songTrack]);
+      await _pumpMicrotasks(10);
+      await airPlayContainer
+          .read(lyricsSettingsProvider.notifier)
+          .setGlobalOffsetMs(100);
+      await airPlayContainer
+          .read(lyricsSettingsProvider.notifier)
+          .setOffsetMs(50);
+      await airPlayContainer
+          .read(lyricsSettingsProvider.notifier)
+          .setVideoOffsetMs(300);
+      await _pumpMicrotasks();
+
+      // Song mode uses global (100) + song offset (50) = 150.
+      expect(sentPositions.last['offset'], 150);
+
+      // Switch to paired video mode -> uses global (100) + video offset (300)
+      // + activeVideoLyricsOffsetMs.
+      await airPlayContainer
+          .read(playerControllerProvider.notifier)
+          .setMediaMode(PlayerMediaMode.video);
+      await _pumpMicrotasks(15);
+      final playerState = airPlayContainer.read(playerControllerProvider);
+      expect(playerState.usesVideoLyricsTiming, isTrue);
+      final expectedVideoOffset = 400 + playerState.activeVideoLyricsOffsetMs;
+      expect(sentPositions.last['offset'], expectedVideoOffset);
+
+      // Updating video offset resends immediately.
+      await airPlayContainer
+          .read(lyricsSettingsProvider.notifier)
+          .setVideoOffsetMs(450);
+      await _pumpMicrotasks();
+      expect(
+        sentPositions.last['offset'],
+        550 + playerState.activeVideoLyricsOffsetMs,
+      );
+    });
+
     test('a press while it gives way to the audio pauses the audio', () async {
       await startVideo();
       getStuck(PlayerPlaybackStatus.playing);
@@ -2524,4 +2621,31 @@ void main() {
       expect(container.read(lyricsSettingsProvider).videoOffsetMs, -600);
     });
   });
+}
+
+class _RecordingAirPlayBridge implements AirPlayDisplayBridge {
+  _RecordingAirPlayBridge(this._statusStream, this.sentPositions);
+
+  final Stream<AirPlayDisplayStatus> _statusStream;
+  final List<Map<String, Object?>> sentPositions;
+
+  @override
+  Stream<AirPlayDisplayStatus> get statusChanges => _statusStream;
+
+  @override
+  Future<AirPlayDisplayStatus> enable() async => const AirPlayDisplayStatus();
+
+  @override
+  Future<void> sendSong(Map<String, Object?> payload) async {}
+
+  @override
+  Future<void> sendPosition(Map<String, Object?> payload) async {
+    sentPositions.add(Map<String, Object?>.from(payload));
+  }
+
+  @override
+  Future<void> openRoutePicker() async {}
+
+  @override
+  void dispose() {}
 }

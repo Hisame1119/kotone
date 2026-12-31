@@ -3076,6 +3076,68 @@ class PlayerController extends Notifier<PlayerQueueState> {
     );
   }
 
+  /// Pauses song playback at the current position when playing or loading.
+  /// Does nothing when already paused, idle, or owned by a station.
+  Future<void> pauseIfPlaying() async {
+    if (_stationOwnsBackend) return;
+    final acquisition = _acquisition;
+    if (acquisition != null) {
+      if (acquisition.autoPlay) {
+        _userPlaybackActionSerial++;
+        await _pauseAcquisition();
+      }
+      return;
+    }
+    if (_isDirectLoadInFlight) {
+      if (!_directLoadPauseRequested && _directLoadAutoPlay) {
+        _userPlaybackActionSerial++;
+        await _pauseDirectLoad();
+      }
+      return;
+    }
+    if (_videoRecovery != null && state.isUsingVideoBackend) {
+      if (_videoPlaybackWanted) {
+        _userPlaybackActionSerial++;
+        _awaitingInitialPlayback = false;
+        _blockBackgroundVideoResume(
+          _BackgroundVideoResumeBlockReason.userPaused,
+        );
+        await _pauseVideo();
+        state = state.copyWith(
+          status: PlayerPlaybackStatus.paused,
+          isLoadingStream: false,
+        );
+        unawaited(_syncExternalMediaSession(force: true));
+      }
+      return;
+    }
+    if (_isStartingAfterHandoff) {
+      _userPlaybackActionSerial++;
+      _playbackStartWatchdog?.cancel();
+      state = state.copyWith(
+        status: PlayerPlaybackStatus.paused,
+        isLoadingStream: false,
+      );
+      _awaitingInitialPlayback = false;
+      _backend.cancelPendingInterruptionResume();
+      _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+      if (state.isUsingVideoBackend) {
+        unawaited(_syncExternalMediaSession(force: true));
+      }
+      await _pauseActiveBackend();
+      return;
+    }
+    if (state.isPlaying) {
+      _userPlaybackActionSerial++;
+      _awaitingInitialPlayback = false;
+      _endStreamIncident();
+      _stopEndWatch();
+      _backend.cancelPendingInterruptionResume();
+      _blockBackgroundVideoResume(_BackgroundVideoResumeBlockReason.userPaused);
+      await _pauseActiveBackend();
+    }
+  }
+
   /// 再生・一時停止を切り替える（ストリーム期限切れ時は自動再解決）。
   Future<void> togglePlayPause() async {
     _userPlaybackActionSerial++;
@@ -6030,7 +6092,7 @@ class PlayerController extends Notifier<PlayerQueueState> {
 
   /// Notifies the controller whether the full-size video is on screen.
   ///
-  /// Hiding it (mini-player, full sheet, wide layout) never changes the
+  /// Hiding it (mini-player, full sheet) never changes the
   /// stream: only the picture quality is lowered where that is possible
   /// without a break. Showing it starts the video if the logical mode is
   /// [PlayerMediaMode.video] and the song stream is still the one playing.

@@ -20,9 +20,6 @@ pub const CLIENT_ID: &str = "1585672125065199778";
 /// That application's name, unless the listener gives another.
 pub const APP_NAME: &str = "Kotone";
 
-/// ytm-rs's icon, from its website: the example song's artwork in Settings' preview.
-pub const ICON: &str = "https://grapedjuice.github.io/ytm-rs/icon-192.png";
-
 const RETRY: Duration = Duration::from_secs(15);
 
 /// What a line of the card shows.
@@ -697,7 +694,7 @@ mod tests {
     fn badge_can_be_the_picked_app_icon() {
         let prefs = Prefs { badge: BadgeShows::AppIcon, ..Prefs::default() };
         let a = serde_json::to_value(activity(&Card::new(&song(), &prefs))).unwrap();
-        assert_eq!(a["assets"]["small_image"], "https://grapedjuice.github.io/ytm-rs/badge/kotone_k3_rose.png");
+        assert_eq!(a["assets"]["small_image"], "https://raw.githubusercontent.com/Hisame1119/kotone/main/pc/site/badge/kotone_k3_rose.png");
         assert_eq!(a["assets"]["small_text"], APP_NAME);
         // Renamed, it's named that way.
         let c = Card::new(&song(), &Prefs { app_name: "Tunes".into(), ..prefs });
@@ -706,10 +703,15 @@ mod tests {
     }
 
     #[test]
-    fn every_app_icon_has_its_badge_on_the_website() {
+    fn every_app_icon_has_its_badge_in_the_public_repository() {
         for v in crate::appicon::ALL {
             let url = v.badge_url();
-            assert!(std::path::Path::new(&format!("site/badge/{}.png", v.id)).exists(), "{url}");
+            // The address is the file's path in this repository, so a moved folder fails here.
+            let path = url.strip_prefix("https://raw.githubusercontent.com/Hisame1119/kotone/main/pc/").unwrap_or_else(|| panic!("not Kotone's address: {url}"));
+            let file = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!(file, v.badge, "{path}");
+            let img = image::load_from_memory_with_format(&file, image::ImageFormat::Png).unwrap_or_else(|e| panic!("{path}: {e}"));
+            assert_eq!((img.width(), img.height()), (128, 128), "{path}");
             assert_eq!(crate::appicon::Variant::by_badge_url(&url).map(|b| b.id), Some(v.id));
             assert!(url.len() <= 256);
         }

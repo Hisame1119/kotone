@@ -128,6 +128,7 @@ class PlayerArtworkLayout {
     required EdgeInsets safePadding,
     bool showWebVolumeBar = false,
     Rect? hinge,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final paneHeight = math.max(0.0, viewportSize.height - safePadding.top);
     final totalWidth = math.max(
@@ -178,13 +179,22 @@ class PlayerArtworkLayout {
     // 歌詞・キュー・関連のボタン列。見た目のピルは 36 だが、タップ領域を
     // kMinTapTarget（44）にしているため列の高さは 44。
     const actionBarHeight = kMinTapTarget;
-    const scrubBarHeight = 44.0;
+    final hasTextScale = textScaler != TextScaler.noScaling;
+    final effectiveTitleHeight = hasTextScale
+        ? math.max(
+            titleHeight,
+            textScaler.scale(22.0) * 1.25 + 5.0 + textScaler.scale(15.0) * 1.45,
+          )
+        : titleHeight;
+    final scrubBarHeight = hasTextScale
+        ? math.max(44.0, 28.0 + textScaler.scale(12.0) * 1.45)
+        : 44.0;
     const webVolumeBarHeight = 28.0;
 
     final nonArtworkHeight =
         artworkHeaderHeight +
         topGap +
-        titleHeight +
+        effectiveTitleHeight +
         titleGap +
         actionBarHeight +
         actionGap +
@@ -210,9 +220,18 @@ class PlayerArtworkLayout {
     final artSize = math
         .min(currentSize, availableForArtwork)
         .clamp(96.0, 356.0);
+    final videoHeadroom = compact ? 0.0 : 24.0;
+    final maxVideoHeight = math.max(
+      artSize,
+      paneHeight - nonArtworkHeight - videoHeadroom,
+    );
+    final maxVideoWidth = math.max(0.0, math.min(960.0, leftPaneWidth - 48.0));
+    final videoWidth = math.min(maxVideoWidth, maxVideoHeight * (16.0 / 9.0));
+    final videoFrameSize = Size(videoWidth, videoWidth * (9.0 / 16.0));
 
     return WidePlayerMetrics(
       artSize: artSize,
+      videoFrameSize: videoFrameSize,
       compact: compact,
       topGap: topGap,
       titleGap: titleGap,
@@ -258,6 +277,8 @@ class PlayerArtworkLayout {
     bool forceLandscape = false,
     bool showWebVolumeBar = false,
     Rect? hinge,
+    bool wideVideo = false,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final resolvedLayout =
         layoutClass ??
@@ -292,7 +313,22 @@ class PlayerArtworkLayout {
       safePadding: safePadding,
       showWebVolumeBar: showWebVolumeBar,
       hinge: hinge,
+      textScaler: textScaler,
     );
+    if (wideVideo) {
+      final frame = metrics.videoFrameSize;
+      final centerX = safePadding.left + metrics.leftPaneWidth / 2;
+      final centerY =
+          safePadding.top +
+          artworkHeaderHeight +
+          metrics.topGap +
+          frame.height / 2;
+      return Rect.fromCenter(
+        center: Offset(centerX, centerY),
+        width: frame.width,
+        height: frame.width,
+      );
+    }
     final artSize = metrics.artSize;
     // 左ペインの中央。ヒンジがあるときは左画面の中央になる
     final left = safePadding.left + (metrics.leftPaneWidth - artSize) / 2;
@@ -339,6 +375,7 @@ class PlayerArtworkLayout {
 class WidePlayerMetrics {
   const WidePlayerMetrics({
     required this.artSize,
+    required this.videoFrameSize,
     required this.compact,
     required this.topGap,
     required this.titleGap,
@@ -353,6 +390,9 @@ class WidePlayerMetrics {
   });
 
   final double artSize;
+
+  /// Exact 16:9 video stage size fitting the wide left pane (up to 960pt wide).
+  final Size videoFrameSize;
 
   /// 高さが低いときの詰めた配置かどうか。
   final bool compact;

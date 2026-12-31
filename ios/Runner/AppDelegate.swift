@@ -182,6 +182,10 @@ import WebKit
       }
     }
 
+    TvDisplayBridge.shared.attachPhone(
+      messenger: engineBridge.applicationRegistrar.messenger()
+    )
+
     let tvPlatformChannel = FlutterMethodChannel(
       name: "ytm_lyrics_ios/tv_platform",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()

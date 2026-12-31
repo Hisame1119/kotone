@@ -2,8 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/painting.dart' show ImageCache;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Reduced decoded image cache limits for low-RAM Google TV / Android TV hosts
+/// (often 1.5-2 GB RAM) to prevent ZRAM swap thrashing.
+const int kTvImageCacheMaxBytes = 32 << 20;
+const int kTvImageCacheMaxCount = 150;
+
+/// Applies [kTvImageCacheMaxBytes] and [kTvImageCacheMaxCount] to [cache].
+void configureTvImageCache(ImageCache cache) {
+  cache.maximumSizeBytes = kTvImageCacheMaxBytes;
+  cache.maximumSize = kTvImageCacheMaxCount;
+}
 
 /// Compile-time override to launch the TV UI shell on non-TV devices for
 /// development and verification (`--dart-define=KOTONE_FORCE_TV_MODE=true`).

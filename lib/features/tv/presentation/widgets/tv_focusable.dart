@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/app_theme.dart';
 import '../../../../app/tap_target.dart';
-import '../../../settings/presentation/providers/thermal_power_provider.dart';
 
 /// D-pad / remote-control focusable surface for the 10-foot Google TV UI.
 ///
@@ -100,7 +99,6 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
   @override
   Widget build(BuildContext context) {
     final surface = context.kotoneTheme;
-    final lowPower = ref.watch(effectiveLowPowerProvider);
     final effectiveMinWidth = widget.minWidth < kMinTapTarget
         ? kMinTapTarget
         : widget.minWidth;
@@ -123,12 +121,9 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
         : surface.hairline(0.14);
 
     final double borderWidth = _focused ? 3.0 : 1.0;
-    final double scale = (_focused && widget.enableScale && !lowPower)
-        ? 1.03
-        : 1.0;
 
     Widget content = AnimatedContainer(
-      duration: lowPower ? Duration.zero : const Duration(milliseconds: 140),
+      duration: Duration.zero,
       curve: Curves.easeOutCubic,
       constraints: BoxConstraints(
         minWidth: effectiveMinWidth,
@@ -142,27 +137,9 @@ class _TvFocusableState extends ConsumerState<TvFocusable> {
           color: _enabled ? borderColor : surface.hairline(0.08),
           width: _enabled ? borderWidth : 1.0,
         ),
-        boxShadow: (_focused && !lowPower && _enabled)
-            ? [
-                BoxShadow(
-                  color: surface.accent.withValues(alpha: 0.28),
-                  blurRadius: 16,
-                  spreadRadius: 1,
-                ),
-              ]
-            : null,
       ),
       child: Opacity(opacity: _enabled ? 1.0 : 0.45, child: widget.child),
     );
-
-    if (widget.enableScale && !lowPower) {
-      content = AnimatedScale(
-        scale: scale,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutCubic,
-        child: content,
-      );
-    }
 
     content = GestureDetector(
       behavior: HitTestBehavior.opaque,
