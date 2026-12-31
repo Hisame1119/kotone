@@ -62,6 +62,9 @@ Future<void> main() async {
   }
 
   final isTvMode = await detectIsTvDevice();
+  if (isTvMode) {
+    configureTvImageCache(PaintingBinding.instance.imageCache);
+  }
   final isMobileSplashTarget =
       !kIsWeb &&
       !isTvMode &&

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// アルバムアート事前ブラー加工テクスチャ + 軽量 FragmentShader による動的アンビエント背景。
@@ -25,8 +26,13 @@ class AmbientBackgroundWidget extends StatefulWidget {
     this.lowPowerMode = false,
     this.paused = false,
     this.visible = true,
+    this.preferStaticBake = false,
     this.externalTickMs,
   });
+
+  /// Test-only hook to simulate `Picture.toImageSync` failures deterministically.
+  @visibleForTesting
+  static bool debugForceStaticBakeFailure = false;
 
   /// 定常アンビエント更新間隔（約 30Hz）。
   static const Duration frameInterval = Duration(milliseconds: 33);
@@ -53,6 +59,11 @@ class AmbientBackgroundWidget extends StatefulWidget {
 
   /// 画面に見えているか。false の間は遷移タイマーも止めてフレームを発生させない。
   final bool visible;
+
+  /// When true (used on Google TV), always renders via low-resolution static
+  /// baked snapshots (`Picture.toImageSync`) and crossfades baked images
+  /// instead of executing the full-resolution live fragment shader.
+  final bool preferStaticBake;
 
   /// 外部の単一フレームクロック（単調増加する経過 ms）。
   ///
@@ -107,6 +118,54 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   late List<Color> _targetPalette;
   double _paletteLerp = 1.0;
 
+  ui.Image? _bakedFrame;
+  ui.Image? _previousBakedFrame;
+  double _bakedMix = 1.0;
+  _AmbientBakeKey? _bakedKey;
+  _AmbientBakeKey? _failedBakeKey;
+  int _lifecycleEpoch = 0;
+  bool _tvSuppressNextCrossfade = false;
+  final List<ui.Image> _pendingDisposeImages = <ui.Image>[];
+  bool _disposeScheduled = false;
+
+  bool get _isTvStaticBake => !kIsWeb && widget.preferStaticBake;
+
+  bool get _canStaticBake =>
+      !kIsWeb &&
+      (!AmbientBackgroundWidget.hasSteadyMotion ||
+          widget.lowPowerMode ||
+          widget.preferStaticBake);
+
+  void _scheduleImageDispose(ui.Image? image) {
+    if (image == null) return;
+    _pendingDisposeImages.add(image);
+    if (_disposeScheduled) return;
+    _disposeScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _disposeScheduled = false;
+      _flushPendingDisposeImages();
+    });
+  }
+
+  void _flushPendingDisposeImages() {
+    if (_pendingDisposeImages.isEmpty) return;
+    final batch = List<ui.Image>.of(_pendingDisposeImages);
+    _pendingDisposeImages.clear();
+    for (final img in batch) {
+      img.dispose();
+    }
+  }
+
+  void _clearBakedFrames() {
+    _scheduleImageDispose(_bakedFrame);
+    _scheduleImageDispose(_previousBakedFrame);
+    _bakedFrame = null;
+    _previousBakedFrame = null;
+    _bakedMix = 1.0;
+    _bakedKey = null;
+    _failedBakeKey = null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -140,6 +199,13 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       setState(() {
         _shader = program.fragmentShader();
         _shaderReady = true;
+        if (_isTvStaticBake) {
+          _shaderIntro = 1.0;
+          _textureMix = 1.0;
+          _paletteLerp = 1.0;
+          _currentPalette = _targetPalette;
+          _textureWeight = _textureWeightTarget;
+        }
       });
       _syncTransitionTimer();
     } catch (_) {
@@ -215,6 +281,28 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
   /// 新テクスチャを表示中の混合から連続に差し替える。
   Future<void> _installTexture(ui.Image processed, int generation) async {
+    if (_isTvStaticBake) {
+      if (!mounted) {
+        processed.dispose();
+        return;
+      }
+      setState(() {
+        _previousTexture?.dispose();
+        _previousTexture = null;
+        _artworkTexture?.dispose();
+        _artworkTexture = processed;
+        _textureMix = 1.0;
+        _textureWeight = AmbientBackgroundWidget.maxTextureWeight;
+        _textureWeightTarget = AmbientBackgroundWidget.maxTextureWeight;
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        _shaderIntro = 1.0;
+        _tvSuppressNextCrossfade = false;
+      });
+      _syncTransitionTimer();
+      return;
+    }
+
     if (_textureWeight == 0 && _textureWeightTarget == 0) {
       // 表示されていない旧テクスチャを復活させず、空からフェードインする。
       _previousTexture?.dispose();
@@ -294,6 +382,35 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
   /// テクスチャ削除は重みを 0 へ落としてから捨てる。繰り返しは冪等。
   void _removeTexture() {
+    if (_isTvStaticBake) {
+      if (_previousTexture == null &&
+          _artworkTexture == null &&
+          _textureWeight == 0 &&
+          _textureWeightTarget == 0) {
+        return;
+      }
+      void reset() {
+        _previousTexture?.dispose();
+        _previousTexture = null;
+        _artworkTexture?.dispose();
+        _artworkTexture = null;
+        _textureMix = 1.0;
+        _textureWeight = 0.0;
+        _textureWeightTarget = 0.0;
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        _tvSuppressNextCrossfade = false;
+      }
+
+      if (mounted) {
+        setState(reset);
+      } else {
+        reset();
+      }
+      _syncTransitionTimer();
+      return;
+    }
+
     if (_previousTexture == null && _artworkTexture == null) return;
     if (_textureWeight == 0 && _bakePendingCount == 0) {
       if (mounted) {
@@ -345,12 +462,13 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     }
   }
 
-  bool get _transitionActive =>
-      _paletteLerp < 1 ||
-      (_shaderReady &&
-          (_shaderIntro < 1 ||
-              _textureMix < 1 ||
-              _textureWeight != _textureWeightTarget));
+  bool get _transitionActive => _isTvStaticBake
+      ? (_bakedFrame != null && _bakedMix < 1.0)
+      : (_paletteLerp < 1 ||
+            (_shaderReady &&
+                (_shaderIntro < 1 ||
+                    _textureMix < 1 ||
+                    _textureWeight != _textureWeightTarget)));
 
   void _syncTransitionTimer() {
     if (_transitionActive &&
@@ -376,6 +494,14 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     const dtSec = 33 / 1000.0;
     if (mounted) {
       setState(() {
+        if (_isTvStaticBake) {
+          _bakedMix = (_bakedMix + dtSec / 0.6).clamp(0.0, 1.0);
+          if (_bakedMix >= 1.0 && _previousBakedFrame != null) {
+            _scheduleImageDispose(_previousBakedFrame);
+            _previousBakedFrame = null;
+          }
+          return;
+        }
         if (_paletteLerp < 1) {
           _paletteLerp = (_paletteLerp + dtSec / 0.6).clamp(0.0, 1.0);
           _currentPalette = [
@@ -460,7 +586,13 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasResumed = _appResumed;
     _appResumed = state == AppLifecycleState.resumed;
+    if (!wasResumed && _appResumed && _canStaticBake && mounted) {
+      setState(() {
+        _lifecycleEpoch++;
+      });
+    }
     _syncTimer();
     _syncTransitionTimer();
   }
@@ -528,10 +660,20 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   @override
   void didUpdateWidget(covariant AmbientBackgroundWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_listColorEquals(oldWidget.palette, widget.palette)) {
+    final paletteChanged = !_listColorEquals(oldWidget.palette, widget.palette);
+    final artworkChanged = oldWidget.artworkProvider != widget.artworkProvider;
+    if (paletteChanged) {
       _fromPalette = List<Color>.from(_currentPalette);
       _targetPalette = _normalizePalette(widget.palette);
-      if (widget.lowPowerMode || widget.paused) {
+      if (_isTvStaticBake) {
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        if (!artworkChanged && (widget.lowPowerMode || widget.paused)) {
+          _tvSuppressNextCrossfade = true;
+        } else {
+          _tvSuppressNextCrossfade = false;
+        }
+      } else if (widget.lowPowerMode || widget.paused) {
         _paletteLerp = 1.0;
         _currentPalette = _targetPalette;
       } else {
@@ -539,19 +681,34 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
       }
     }
 
-    if (oldWidget.artworkProvider != widget.artworkProvider) {
+    if (artworkChanged) {
+      _tvSuppressNextCrossfade = false;
       _resolveArtwork(widget.artworkProvider);
     }
 
     if (oldWidget.lowPowerMode != widget.lowPowerMode ||
         oldWidget.paused != widget.paused ||
+        oldWidget.preferStaticBake != widget.preferStaticBake ||
         oldWidget.externalTickMs != widget.externalTickMs) {
       if (widget.lowPowerMode) {
         _paletteLerp = 1.0;
         _currentPalette = _targetPalette;
         _timeNotifier.value = _accumulatedSec;
       }
+      if (_isTvStaticBake && !oldWidget.preferStaticBake) {
+        _previousTexture?.dispose();
+        _previousTexture = null;
+        _textureMix = 1.0;
+        _paletteLerp = 1.0;
+        _currentPalette = _targetPalette;
+        _textureWeight = _textureWeightTarget;
+        if (_shaderReady) _shaderIntro = 1.0;
+      }
       _syncTimer();
+    }
+    if (!_canStaticBake ||
+        (!widget.preferStaticBake && (_shouldAnimate || _transitionActive))) {
+      _clearBakedFrames();
     }
     // 表示状態・配色・省電力の変化で遷移の要否が変わる（冪等）。
     _syncTransitionTimer();
@@ -569,8 +726,252 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     _dummyTexture?.dispose();
     _previousTexture?.dispose();
     _artworkTexture?.dispose();
+    _bakedFrame?.dispose();
+    _bakedFrame = null;
+    _previousBakedFrame?.dispose();
+    _previousBakedFrame = null;
+    _flushPendingDisposeImages();
     _timeNotifier.dispose();
     super.dispose();
+  }
+
+  (int, int)? _computeBakeSize(Size viewport) {
+    if (!viewport.width.isFinite ||
+        !viewport.height.isFinite ||
+        viewport.width < 1.0 ||
+        viewport.height < 1.0) {
+      return null;
+    }
+    const maxLong = 256;
+    if (viewport.width >= viewport.height) {
+      final rawShort = (maxLong * viewport.height / viewport.width).round();
+      final quantized = ((rawShort + 4) ~/ 8) * 8;
+      return (maxLong, quantized.clamp(64, maxLong));
+    }
+    final rawShort = (maxLong * viewport.width / viewport.height).round();
+    final quantized = ((rawShort + 4) ~/ 8) * 8;
+    return (quantized.clamp(64, maxLong), maxLong);
+  }
+
+  ui.Image _bakeShaderToImage({
+    required ui.FragmentShader shader,
+    required ui.Image dummy,
+    required int width,
+    required int height,
+  }) {
+    if (AmbientBackgroundWidget.debugForceStaticBakeFailure) {
+      throw StateError('Simulated static bake failure');
+    }
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final size = Size(width.toDouble(), height.toDouble());
+    final painter = AmbientShaderPainter(
+      shader: shader,
+      timeNotifier: _timeNotifier,
+      palette: List<Color>.of(_currentPalette),
+      dummyTexture: dummy,
+      previousTexture: null,
+      artworkTexture: _artworkTexture,
+      textureMix: 1.0,
+      textureWeight: _textureWeight,
+      introAlpha: 1.0,
+      lowPowerMode: widget.lowPowerMode,
+    );
+    painter.paint(canvas, size);
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  ui.Image _compositeVisibleTvFrame({
+    required ui.Image? previous,
+    required ui.Image current,
+    required double mix,
+    required List<Color> fallbackPalette,
+    required int width,
+    required int height,
+  }) {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final dst = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+    if (previous != null) {
+      canvas.drawImageRect(
+        previous,
+        Rect.fromLTWH(
+          0,
+          0,
+          previous.width.toDouble(),
+          previous.height.toDouble(),
+        ),
+        dst,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+    } else {
+      canvas.drawRect(dst, Paint()..color = const Color(0xFF0A0A0F));
+      canvas.drawRect(
+        dst,
+        Paint()..shader = _fallbackGradient(fallbackPalette).createShader(dst),
+      );
+    }
+    final clampedMix = mix.clamp(0.0, 1.0);
+    if (clampedMix > 0.0) {
+      canvas.drawImageRect(
+        current,
+        Rect.fromLTWH(
+          0,
+          0,
+          current.width.toDouble(),
+          current.height.toDouble(),
+        ),
+        dst,
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..color = Color.fromRGBO(255, 255, 255, clampedMix),
+      );
+    }
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  void _syncStaticBake({
+    required ui.FragmentShader shader,
+    required ui.Image dummy,
+    required Size viewport,
+  }) {
+    if (!_canStaticBake ||
+        (!widget.preferStaticBake && (_shouldAnimate || _transitionActive))) {
+      _clearBakedFrames();
+      return;
+    }
+    if (!_shaderReady || !widget.visible || !_appResumed) {
+      return;
+    }
+    final bakeSize = _computeBakeSize(viewport);
+    if (bakeSize == null) return;
+
+    final contentKey = _AmbientContentKey(
+      artworkTexture: _artworkTexture,
+      textureWeight: _textureWeight,
+      c0: _currentPalette[0],
+      c1: _currentPalette[1],
+      c2: _currentPalette[2],
+      lowPowerMode: widget.lowPowerMode,
+      timeSec: _timeNotifier.value,
+    );
+    final surfaceKey = _AmbientSurfaceKey(
+      bakeWidth: bakeSize.$1,
+      bakeHeight: bakeSize.$2,
+      lifecycleEpoch: _lifecycleEpoch,
+    );
+    final desiredKey = _AmbientBakeKey(
+      content: contentKey,
+      surface: surfaceKey,
+    );
+    if (_bakedKey == desiredKey || _failedBakeKey == desiredKey) {
+      return;
+    }
+
+    final ui.Image baked;
+    try {
+      baked = _bakeShaderToImage(
+        shader: shader,
+        dummy: dummy,
+        width: bakeSize.$1,
+        height: bakeSize.$2,
+      );
+    } catch (_) {
+      _failedBakeKey = desiredKey;
+      return;
+    }
+    _failedBakeKey = null;
+
+    if (!_isTvStaticBake) {
+      _scheduleImageDispose(_bakedFrame);
+      _scheduleImageDispose(_previousBakedFrame);
+      _previousBakedFrame = null;
+      _bakedFrame = baked;
+      _bakedMix = 1.0;
+      _bakedKey = desiredKey;
+      return;
+    }
+
+    final previousKey = _bakedKey;
+    final isSurfaceInvalidation =
+        previousKey != null && previousKey.surface != surfaceKey;
+    if (isSurfaceInvalidation || _tvSuppressNextCrossfade) {
+      _scheduleImageDispose(_bakedFrame);
+      _scheduleImageDispose(_previousBakedFrame);
+      _previousBakedFrame = null;
+      _bakedFrame = baked;
+      _bakedMix = 1.0;
+      _bakedKey = desiredKey;
+      _tvSuppressNextCrossfade = false;
+      _syncTransitionTimer();
+      return;
+    }
+
+    final existing = _bakedFrame;
+    if (existing == null) {
+      _scheduleImageDispose(_previousBakedFrame);
+      _previousBakedFrame = null;
+      _bakedFrame = baked;
+      _bakedMix = 0.0;
+      _bakedKey = desiredKey;
+      _tvSuppressNextCrossfade = false;
+      _syncTransitionTimer();
+      return;
+    }
+
+    if (_bakedMix < 1.0) {
+      ui.Image? composite;
+      try {
+        composite = _compositeVisibleTvFrame(
+          previous: _previousBakedFrame,
+          current: existing,
+          mix: _bakedMix,
+          fallbackPalette: previousKey != null
+              ? [
+                  previousKey.content.c0,
+                  previousKey.content.c1,
+                  previousKey.content.c2,
+                ]
+              : _currentPalette,
+          width: bakeSize.$1,
+          height: bakeSize.$2,
+        );
+      } catch (_) {
+        composite = null;
+      }
+      if (composite != null) {
+        _scheduleImageDispose(_previousBakedFrame);
+        _scheduleImageDispose(existing);
+        _previousBakedFrame = composite;
+      } else {
+        _scheduleImageDispose(_previousBakedFrame);
+        _previousBakedFrame = existing;
+      }
+      _bakedFrame = baked;
+      _bakedMix = 0.0;
+      _bakedKey = desiredKey;
+      _tvSuppressNextCrossfade = false;
+      _syncTransitionTimer();
+      return;
+    }
+
+    _scheduleImageDispose(_previousBakedFrame);
+    _previousBakedFrame = existing;
+    _bakedFrame = baked;
+    _bakedMix = 0.0;
+    _bakedKey = desiredKey;
+    _tvSuppressNextCrossfade = false;
+    _syncTransitionTimer();
   }
 
   @override
@@ -582,45 +983,64 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
     }
 
     return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_shaderIntro < 1) Positioned.fill(child: _buildFallback()),
-          Positioned.fill(
-            child: CustomPaint(
-              painter: AmbientShaderPainter(
-                shader: shader,
-                timeNotifier: _timeNotifier,
-                palette: List<Color>.of(_currentPalette),
-                dummyTexture: dummy,
-                previousTexture: _previousTexture,
-                artworkTexture: _artworkTexture,
-                textureMix: _textureMix,
-                textureWeight: _textureWeight,
-                introAlpha: _shaderIntro,
-                lowPowerMode: widget.lowPowerMode,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _syncStaticBake(
+            shader: shader,
+            dummy: dummy,
+            viewport: constraints.biggest,
+          );
+          final showFallback = _isTvStaticBake
+              ? (_bakedFrame == null ||
+                    (_previousBakedFrame == null && _bakedMix < 1.0))
+              : _shaderIntro < 1;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (showFallback) Positioned.fill(child: _buildFallback()),
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: AmbientShaderPainter(
+                    shader: shader,
+                    timeNotifier: _timeNotifier,
+                    palette: List<Color>.of(_currentPalette),
+                    dummyTexture: dummy,
+                    previousTexture: _previousTexture,
+                    artworkTexture: _artworkTexture,
+                    textureMix: _textureMix,
+                    textureWeight: _textureWeight,
+                    introAlpha: _shaderIntro,
+                    lowPowerMode: widget.lowPowerMode,
+                    bakedFrame: _bakedFrame,
+                    previousBakedFrame: _previousBakedFrame,
+                    bakedMix: _bakedMix,
+                    preferStaticBake: _isTvStaticBake,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
               ),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
+    );
+  }
+
+  LinearGradient _fallbackGradient(List<Color> palette) {
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        palette[0].withValues(alpha: 0.72),
+        palette[1].withValues(alpha: 0.56),
+        const Color(0xFF0A0A0F),
+      ],
     );
   }
 
   Widget _buildFallback() {
     return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            _currentPalette[0].withValues(alpha: 0.72),
-            _currentPalette[1].withValues(alpha: 0.56),
-            const Color(0xFF0A0A0F),
-          ],
-        ),
-      ),
+      decoration: BoxDecoration(gradient: _fallbackGradient(_currentPalette)),
       child: const SizedBox.expand(),
     );
   }
@@ -648,6 +1068,89 @@ class _AmbientBackgroundWidgetState extends State<AmbientBackgroundWidget>
   }
 }
 
+class _AmbientContentKey {
+  const _AmbientContentKey({
+    required this.artworkTexture,
+    required this.textureWeight,
+    required this.c0,
+    required this.c1,
+    required this.c2,
+    required this.lowPowerMode,
+    required this.timeSec,
+  });
+
+  final ui.Image? artworkTexture;
+  final double textureWeight;
+  final Color c0;
+  final Color c1;
+  final Color c2;
+  final bool lowPowerMode;
+  final double timeSec;
+
+  @override
+  bool operator ==(Object other) {
+    return other is _AmbientContentKey &&
+        identical(other.artworkTexture, artworkTexture) &&
+        other.textureWeight == textureWeight &&
+        other.c0 == c0 &&
+        other.c1 == c1 &&
+        other.c2 == c2 &&
+        other.lowPowerMode == lowPowerMode &&
+        other.timeSec == timeSec;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(artworkTexture),
+    textureWeight,
+    c0,
+    c1,
+    c2,
+    lowPowerMode,
+    timeSec,
+  );
+}
+
+class _AmbientSurfaceKey {
+  const _AmbientSurfaceKey({
+    required this.bakeWidth,
+    required this.bakeHeight,
+    required this.lifecycleEpoch,
+  });
+
+  final int bakeWidth;
+  final int bakeHeight;
+  final int lifecycleEpoch;
+
+  @override
+  bool operator ==(Object other) {
+    return other is _AmbientSurfaceKey &&
+        other.bakeWidth == bakeWidth &&
+        other.bakeHeight == bakeHeight &&
+        other.lifecycleEpoch == lifecycleEpoch;
+  }
+
+  @override
+  int get hashCode => Object.hash(bakeWidth, bakeHeight, lifecycleEpoch);
+}
+
+class _AmbientBakeKey {
+  const _AmbientBakeKey({required this.content, required this.surface});
+
+  final _AmbientContentKey content;
+  final _AmbientSurfaceKey surface;
+
+  @override
+  bool operator ==(Object other) {
+    return other is _AmbientBakeKey &&
+        other.content == content &&
+        other.surface == surface;
+  }
+
+  @override
+  int get hashCode => Object.hash(content, surface);
+}
+
 /// アンビエント背景シェーダーの painter。遷移状態をテストから観測できるよう公開する。
 @visibleForTesting
 class AmbientShaderPainter extends CustomPainter {
@@ -662,6 +1165,10 @@ class AmbientShaderPainter extends CustomPainter {
     required this.textureWeight,
     required this.introAlpha,
     required this.lowPowerMode,
+    this.bakedFrame,
+    this.previousBakedFrame,
+    this.bakedMix = 1.0,
+    this.preferStaticBake = false,
   }) : super(repaint: timeNotifier);
 
   /// State が保持するシェーダー。ここでは作らず、dispose もしない。
@@ -682,8 +1189,66 @@ class AmbientShaderPainter extends CustomPainter {
   final double introAlpha;
   final bool lowPowerMode;
 
+  /// Low-resolution baked snapshot used on static platforms and Google TV.
+  final ui.Image? bakedFrame;
+
+  /// Previous baked snapshot during Google TV crossfade transitions.
+  final ui.Image? previousBakedFrame;
+
+  /// Crossfade progress between [previousBakedFrame] and [bakedFrame] (0..1).
+  final double bakedMix;
+
+  /// When true, never executes the full-resolution live fragment shader.
+  final bool preferStaticBake;
+
+  static void _drawBakedImage(
+    Canvas canvas,
+    ui.Image image,
+    Size size, {
+    double alpha = 1.0,
+  }) {
+    final clamped = alpha.clamp(0.0, 1.0);
+    if (clamped <= 0.0) return;
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    if (clamped < 1.0) {
+      paint.color = Color.fromRGBO(255, 255, 255, clamped);
+    }
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      Offset.zero & size,
+      paint,
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    if (preferStaticBake) {
+      final curr = bakedFrame;
+      final prev = previousBakedFrame;
+      if (curr == null && prev == null) {
+        return;
+      }
+      if (prev != null && bakedMix < 1.0) {
+        _drawBakedImage(canvas, prev, size);
+      }
+      if (curr != null) {
+        _drawBakedImage(
+          canvas,
+          curr,
+          size,
+          alpha: bakedMix < 1.0 ? bakedMix : 1.0,
+        );
+      }
+      return;
+    }
+
+    final staticImage = bakedFrame;
+    if (staticImage != null) {
+      _drawBakedImage(canvas, staticImage, size);
+      return;
+    }
+
     final cA = palette[0];
     final cB = palette[1];
     final cC = palette[2];
@@ -722,6 +1287,10 @@ class AmbientShaderPainter extends CustomPainter {
         oldDelegate.textureWeight != textureWeight ||
         oldDelegate.introAlpha != introAlpha ||
         oldDelegate.lowPowerMode != lowPowerMode ||
+        !identical(oldDelegate.bakedFrame, bakedFrame) ||
+        !identical(oldDelegate.previousBakedFrame, previousBakedFrame) ||
+        oldDelegate.bakedMix != bakedMix ||
+        oldDelegate.preferStaticBake != preferStaticBake ||
         !_samePalette(oldDelegate.palette, palette);
   }
 

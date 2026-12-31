@@ -146,14 +146,14 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
     if (track == null) return const SizedBox.shrink();
     final controller = ref.read(stationControllerProvider.notifier);
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     final ownsPlayback =
         ref.watch(playbackOwnerProvider) == PlaybackOwner.station;
     final showVideoThumbnail =
-        ownsPlayback && state.isUsingVideoBackend && !lowPowerMode;
+        ownsPlayback && state.isUsingVideoBackend && !lowPowerMode && !isTvMode;
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     final isLoading = state.status == StationPlaybackStatus.loading;
-    final isTvMode = ref.watch(isTvModeProvider);
 
     void openStation() {
       ref.read(playerOverlayControllerProvider).collapse();
@@ -241,6 +241,7 @@ class _StationMiniPlayerState extends ConsumerState<StationMiniPlayer> {
           borderRadius: BorderRadius.circular(999),
           lowPowerMode: lowPowerMode,
           enableBlur: widget.enableBlur && !_exiting,
+          boxShadow: isTvMode ? const [] : null,
           child: Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
               PlayerArtworkLayout.miniArtworkLeftPadding,

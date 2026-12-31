@@ -436,6 +436,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
 
   bool get _reduceMotion =>
       ref.read(effectiveLowPowerProvider) ||
+      ref.read(isTvModeProvider) ||
       MediaQuery.disableAnimationsOf(context);
 
   /// Brief ripple at the tapped point while the layout switches.
@@ -922,6 +923,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                         current?.artworkUrl,
                       ),
                       lowPowerMode: lowPowerMode,
+                      preferStaticBake: isTvMode,
                       paused:
                           !state.isPlaying ||
                           state.loadedVideoId != current?.videoId,
@@ -951,7 +953,7 @@ class _StationScreenState extends ConsumerState<StationScreen>
                         context,
                         state: state,
                         geom: geom,
-                        lowPowerMode: lowPowerMode,
+                        lowPowerMode: lowPowerMode || isTvMode,
                         isRouteVisible: isRouteVisible,
                         isCurrentLiked: isCurrentLiked,
                       ),
@@ -2229,6 +2231,7 @@ class _WideStationPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(stationControllerProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     final loaded = state.loadedVideoId == track.videoId;
     final isPaused = loaded && state.status == StationPlaybackStatus.paused;
     final isLoading = loaded && state.status == StationPlaybackStatus.loading;
@@ -2280,7 +2283,8 @@ class _WideStationPage extends ConsumerWidget {
                             AutoScrollText(
                               key: Key('station_title_${track.videoId}'),
                               text: track.title,
-                              lowPowerMode: lowPowerMode || !isCurrent,
+                              lowPowerMode:
+                                  lowPowerMode || isTvMode || !isCurrent,
                               paused: isPaused,
                               style: const TextStyle(
                                 fontSize: 19,
