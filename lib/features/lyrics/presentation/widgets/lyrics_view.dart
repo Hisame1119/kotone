@@ -84,6 +84,7 @@ class LyricsView extends StatefulWidget {
     this.showTranslation = true,
     this.showTransliteration = true,
     this.lowPowerMode = false,
+    this.simplifiedRendering = false,
     this.textEffects = false,
     this.fontScale = 1.0,
     this.mainFontWeight,
@@ -113,6 +114,11 @@ class LyricsView extends StatefulWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+
+  /// When true (used on Google TV), unconditionally omits the full-viewport
+  /// edge-fade [ShaderMask], per-line blur/opacity/scale animations, glow, and
+  /// `saveLayer` sweeps regardless of [lowPowerMode].
+  final bool simplifiedRendering;
 
   /// Syllable lift and glow. The glow stays off while [lowPowerMode] is on.
   final bool textEffects;
@@ -564,161 +570,165 @@ class _LyricsViewState extends State<LyricsView> {
           widget.controlsBottomInset + occludedBottom + 48.0,
         );
 
+        final reducedVisuals =
+            widget.lowPowerMode || widget.simplifiedRendering;
+        final lyricsList = NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification is UserScrollNotification &&
+                notification.direction != ScrollDirection.idle) {
+              _handleUserScroll();
+            } else if (notification is ScrollStartNotification &&
+                notification.dragDetails != null) {
+              _handleUserScroll();
+            }
+            return false;
+          },
+          child: ListView.builder(
+            controller: _scrollController,
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPad,
+              topPad,
+              horizontalPad,
+              bottomPad,
+            ),
+            // 先頭イントロ間奏インジケータ + 歌詞行 + 末尾フッター
+            itemCount: doc.lines.length + 2,
+            itemBuilder: (context, rawIndex) {
+              if (rawIndex == 0) {
+                return _InterludeRowSlot(
+                  afterLineIndex: -1,
+                  activeGapListenable: _activeGapNotifier,
+                  positionMsListenable: widget.positionMsListenable,
+                  offsetMs: _effectiveRenderOffsetMs,
+                  lowPowerMode: reducedVisuals,
+                );
+              }
+
+              if (rawIndex == doc.lines.length + 1) {
+                if (!widget.showAttributionFooter) {
+                  return const SizedBox.shrink();
+                }
+                return _buildAttributionFooter(doc);
+              }
+
+              final lineIndex = rawIndex - 1;
+              final line = doc.lines[lineIndex];
+              final key = _itemKeys.putIfAbsent(lineIndex, () => GlobalKey());
+
+              final TextAlign lineAlign;
+              if (line.agentId == 'v1000') {
+                lineAlign = TextAlign.center;
+              } else if (doc.isDuet &&
+                  line.agentId != null &&
+                  (line.agentId == 'v2' ||
+                      line.agentId == 'v3' ||
+                      doc.agents.indexOf(line.agentId!) % 2 == 1)) {
+                lineAlign = TextAlign.right;
+              } else {
+                lineAlign = TextAlign.left;
+              }
+
+              return Column(
+                key: key,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _SyncedLyricsLineTile(
+                    line: line,
+                    lineIndex: lineIndex,
+                    maxWidth: contentWidth,
+                    fontSize: fontSize,
+                    verticalPadding: verticalTilePad,
+                    lineAlign: lineAlign,
+                    activeIndexListenable: _activeIndexNotifier,
+                    userScrollingListenable: _userScrollingNotifier,
+                    hoveredIndexListenable: _hoveredIndexNotifier,
+                    positionMsListenable: widget.positionMsListenable,
+                    offsetMs: _effectiveRenderOffsetMs,
+                    showTranslation: widget.showTranslation,
+                    showTransliteration: widget.showTransliteration,
+                    lowPowerMode: reducedVisuals,
+                    simplifiedSweep: widget.simplifiedRendering,
+                    textEffects: widget.textEffects,
+                    cacheLookup: _getOrCreateCache,
+                    onHeightMeasured: (h) {
+                      _measuredHeights[lineIndex] = h;
+                    },
+                    onHoverChanged: (hovering) {
+                      if (hovering) {
+                        _hoveredIndexNotifier.value = lineIndex;
+                      } else if (_hoveredIndexNotifier.value == lineIndex) {
+                        _hoveredIndexNotifier.value = null;
+                      }
+                    },
+                    onTap: widget.onSeekToMs == null
+                        ? null
+                        : () {
+                            final targetMs = math.max(
+                              0,
+                              line.startMs - _effectiveRenderOffsetMs,
+                            );
+                            _returnToSync();
+                            widget.onSeekToMs!(targetMs);
+                          },
+                  ),
+                  _InterludeRowSlot(
+                    afterLineIndex: lineIndex,
+                    activeGapListenable: _activeGapNotifier,
+                    positionMsListenable: widget.positionMsListenable,
+                    offsetMs: _effectiveRenderOffsetMs,
+                    lowPowerMode: reducedVisuals,
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+
         return Stack(
           children: [
-            TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: widget.controlsBottomInset),
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              builder: (context, animatedControlsInset, child) {
-                return ShaderMask(
-                  blendMode: BlendMode.dstIn,
-                  shaderCallback: (Rect rect) {
-                    final stops = computeLyricsFadeStops(
-                      height: rect.height,
-                      effectiveBottomInset:
-                          animatedControlsInset + occludedBottom,
-                    );
-                    // Top fade + complete fade-out at visible bottom edge.
-                    return LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: const [
-                        Color(0x00FFFFFF),
-                        Color(0x1EFFFFFF),
-                        Color(0x6BFFFFFF),
-                        Color(0xC2FFFFFF),
-                        Color(0xFFFFFFFF),
-                        Color(0xFFFFFFFF),
-                        Color(0xA6FFFFFF),
-                        Color(0x38FFFFFF),
-                        Color(0x00FFFFFF),
-                        Color(0x00FFFFFF),
-                      ],
-                      stops: stops,
-                    ).createShader(rect);
-                  },
-                  child: child!,
-                );
-              },
-              child: NotificationListener<ScrollNotification>(
-                onNotification: (notification) {
-                  if (notification is UserScrollNotification &&
-                      notification.direction != ScrollDirection.idle) {
-                    _handleUserScroll();
-                  } else if (notification is ScrollStartNotification &&
-                      notification.dragDetails != null) {
-                    _handleUserScroll();
-                  }
-                  return false;
-                },
-                child: ListView.builder(
-                  controller: _scrollController,
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
-                  ),
-                  padding: EdgeInsets.fromLTRB(
-                    horizontalPad,
-                    topPad,
-                    horizontalPad,
-                    bottomPad,
-                  ),
-                  // 先頭イントロ間奏インジケータ + 歌詞行 + 末尾フッター
-                  itemCount: doc.lines.length + 2,
-                  itemBuilder: (context, rawIndex) {
-                    if (rawIndex == 0) {
-                      return _InterludeRowSlot(
-                        afterLineIndex: -1,
-                        activeGapListenable: _activeGapNotifier,
-                        positionMsListenable: widget.positionMsListenable,
-                        offsetMs: _effectiveRenderOffsetMs,
-                        lowPowerMode: widget.lowPowerMode,
+            if (widget.simplifiedRendering)
+              lyricsList
+            else
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: widget.controlsBottomInset),
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                builder: (context, animatedControlsInset, child) {
+                  return ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (Rect rect) {
+                      final stops = computeLyricsFadeStops(
+                        height: rect.height,
+                        effectiveBottomInset:
+                            animatedControlsInset + occludedBottom,
                       );
-                    }
-
-                    if (rawIndex == doc.lines.length + 1) {
-                      if (!widget.showAttributionFooter) {
-                        return const SizedBox.shrink();
-                      }
-                      return _buildAttributionFooter(doc);
-                    }
-
-                    final lineIndex = rawIndex - 1;
-                    final line = doc.lines[lineIndex];
-                    final key = _itemKeys.putIfAbsent(
-                      lineIndex,
-                      () => GlobalKey(),
-                    );
-
-                    final TextAlign lineAlign;
-                    if (line.agentId == 'v1000') {
-                      lineAlign = TextAlign.center;
-                    } else if (doc.isDuet &&
-                        line.agentId != null &&
-                        (line.agentId == 'v2' ||
-                            line.agentId == 'v3' ||
-                            doc.agents.indexOf(line.agentId!) % 2 == 1)) {
-                      lineAlign = TextAlign.right;
-                    } else {
-                      lineAlign = TextAlign.left;
-                    }
-
-                    return Column(
-                      key: key,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _SyncedLyricsLineTile(
-                          line: line,
-                          lineIndex: lineIndex,
-                          maxWidth: contentWidth,
-                          fontSize: fontSize,
-                          verticalPadding: verticalTilePad,
-                          lineAlign: lineAlign,
-                          activeIndexListenable: _activeIndexNotifier,
-                          userScrollingListenable: _userScrollingNotifier,
-                          hoveredIndexListenable: _hoveredIndexNotifier,
-                          positionMsListenable: widget.positionMsListenable,
-                          offsetMs: _effectiveRenderOffsetMs,
-                          showTranslation: widget.showTranslation,
-                          showTransliteration: widget.showTransliteration,
-                          lowPowerMode: widget.lowPowerMode,
-                          textEffects: widget.textEffects,
-                          cacheLookup: _getOrCreateCache,
-                          onHeightMeasured: (h) {
-                            _measuredHeights[lineIndex] = h;
-                          },
-                          onHoverChanged: (hovering) {
-                            if (hovering) {
-                              _hoveredIndexNotifier.value = lineIndex;
-                            } else if (_hoveredIndexNotifier.value ==
-                                lineIndex) {
-                              _hoveredIndexNotifier.value = null;
-                            }
-                          },
-                          onTap: widget.onSeekToMs == null
-                              ? null
-                              : () {
-                                  final targetMs = math.max(
-                                    0,
-                                    line.startMs - _effectiveRenderOffsetMs,
-                                  );
-                                  _returnToSync();
-                                  widget.onSeekToMs!(targetMs);
-                                },
-                        ),
-                        _InterludeRowSlot(
-                          afterLineIndex: lineIndex,
-                          activeGapListenable: _activeGapNotifier,
-                          positionMsListenable: widget.positionMsListenable,
-                          offsetMs: _effectiveRenderOffsetMs,
-                          lowPowerMode: widget.lowPowerMode,
-                        ),
-                      ],
-                    );
-                  },
-                ),
+                      // Top fade + complete fade-out at visible bottom edge.
+                      return LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: const [
+                          Color(0x00FFFFFF),
+                          Color(0x1EFFFFFF),
+                          Color(0x6BFFFFFF),
+                          Color(0xC2FFFFFF),
+                          Color(0xFFFFFFFF),
+                          Color(0xFFFFFFFF),
+                          Color(0xA6FFFFFF),
+                          Color(0x38FFFFFF),
+                          Color(0x00FFFFFF),
+                          Color(0x00FFFFFF),
+                        ],
+                        stops: stops,
+                      ).createShader(rect);
+                    },
+                    child: child!,
+                  );
+                },
+                child: lyricsList,
               ),
-            ),
             AnimatedPositioned(
               duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
@@ -1055,6 +1065,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
     required this.showTranslation,
     required this.showTransliteration,
     required this.lowPowerMode,
+    required this.simplifiedSweep,
     required this.textEffects,
     required this.cacheLookup,
     required this.onHeightMeasured,
@@ -1076,6 +1087,7 @@ class _SyncedLyricsLineTile extends StatelessWidget {
   final bool showTranslation;
   final bool showTransliteration;
   final bool lowPowerMode;
+  final bool simplifiedSweep;
   final bool textEffects;
   final LyricsLineLayoutCache Function({
     required int lineIndex,
@@ -1164,7 +1176,8 @@ class _SyncedLyricsLineTile extends StatelessWidget {
                   // アクティブ行のみ毎フレーム（60/120fps）再描画し、非アクティブ行を省電力化する
                   positionMsListenable: isActive ? positionMsListenable : null,
                   offsetMs: offsetMs,
-                  enableLift: textEffects,
+                  enableLift: textEffects && !simplifiedSweep,
+                  simplifiedSweep: simplifiedSweep,
                 );
 
                 Widget content = SizedBox(

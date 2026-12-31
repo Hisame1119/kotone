@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/platform/tv_platform.dart';
 import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../ytm/domain/video_pairing_models.dart';
 import '../../data/video_backend.dart';
@@ -65,9 +66,11 @@ class VideoSurfaceView extends ConsumerWidget {
 }
 
 /// Whether small previews (mini-player, artwork in flight) show the running
-/// video instead of the cover. Low-power mode keeps the still cover.
+/// video instead of the cover. Low-power mode and Google TV keep the still cover.
 final videoThumbnailEnabledProvider = Provider<bool>((ref) {
-  if (ref.watch(effectiveLowPowerProvider)) return false;
+  if (ref.watch(effectiveLowPowerProvider) || ref.watch(isTvModeProvider)) {
+    return false;
+  }
   return ref.watch(
     playerControllerProvider.select(
       (s) =>

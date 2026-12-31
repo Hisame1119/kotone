@@ -46,9 +46,12 @@ abstract final class PositionSyncPolicy {
     required bool fullPlayerVisible,
     required bool lowPowerMode,
     bool isWeb = kIsWeb,
+    bool isTvMode = false,
   }) {
     if (lyricsVisible) {
-      return (lowPowerMode || isWeb) ? lyricsLowPowerInterval : lyricsInterval;
+      return (lowPowerMode || isWeb || isTvMode)
+          ? lyricsLowPowerInterval
+          : lyricsInterval;
     }
     if (fullPlayerVisible) return playerInterval;
     return miniInterval;

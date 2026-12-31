@@ -445,4 +445,151 @@ void main() {
     expect(_painter(tester).shader, same(shader));
     expect(shader.debugDisposed, isFalse);
   }, variant: _phoneAndPc);
+
+  testWidgets('A1: 静止端末の確定後は実画面比で焼き込み、比率変化で再焼き込み＆旧破棄する', (tester) async {
+    tester.view.physicalSize = const Size(960, 540);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final a = Completer<ImageInfo>();
+    await tester.pumpWidget(_app(artwork: _ArtworkProvider('a', a)));
+    await _deliver(tester, a);
+    await _settle(tester);
+
+    final firstBaked = _painter(tester).bakedFrame;
+    expect(firstBaked, isNotNull);
+    expect(firstBaked!.width, 256);
+    expect(firstBaked.height, 144);
+    expect(await _countFrames(tester, 60), 0);
+
+    // 4:3 タブレット相当へリサイズすると実画面比（256x192）で再焼き込みされ旧画像は破棄される。
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pump();
+    await tester.pump();
+    final tabletBaked = _painter(tester).bakedFrame;
+    expect(tabletBaked, isNotNull);
+    expect(tabletBaked, isNot(same(firstBaked)));
+    expect(tabletBaked!.width, 256);
+    expect(tabletBaked.height, 192);
+    expect(firstBaked.debugDisposed, isTrue);
+
+    // 縦長スマホ（390x844）では長辺 256 の縦比率（120x256）になる。
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await tester.pump();
+    final phoneBaked = _painter(tester).bakedFrame;
+    expect(phoneBaked, isNotNull);
+    expect(phoneBaked!.width, 120);
+    expect(phoneBaked.height, 256);
+    expect(tabletBaked.debugDisposed, isTrue);
+  });
+
+  testWidgets('A1: 一時停止中の配色即時変更で焼き込み画像が更新され旧画像が破棄される', (tester) async {
+    await tester.pumpWidget(_app(paused: true));
+    await _loadShader(tester);
+    await _settle(tester);
+
+    final before = _painter(tester).bakedFrame;
+    expect(before, isNotNull);
+
+    await tester.pumpWidget(
+      _app(
+        paused: true,
+        palette: const [Colors.yellow, Colors.pink, Colors.cyan],
+      ),
+    );
+    await tester.pump();
+    final after = _painter(tester).bakedFrame;
+    expect(after, isNotNull);
+    expect(after, isNot(same(before)));
+    expect(before!.debugDisposed, isTrue);
+    expect(await _countFrames(tester, 60), 0);
+  });
+
+  testWidgets('A1: PC は一時停止（非省電力）で焼き込みせず、省電力解除で再生中・一時停止中とも焼き込みを即時破棄する', (
+    tester,
+  ) async {
+    // PC 一時停止（lowPower: false）では現行ライブシェーダー経路を維持する。
+    await tester.pumpWidget(_app(paused: true, lowPower: false));
+    await _loadShader(tester);
+    await _settle(tester);
+    expect(_painter(tester).bakedFrame, isNull);
+
+    // PC 一時停止＋省電力 ON で焼き込み生成 → 省電力 OFF で即座に破棄される。
+    await tester.pumpWidget(_app(paused: true, lowPower: true));
+    await tester.pump();
+    final pausedBaked = _painter(tester).bakedFrame;
+    expect(pausedBaked, isNotNull);
+
+    await tester.pumpWidget(_app(paused: true, lowPower: false));
+    await tester.pump();
+    expect(_painter(tester).bakedFrame, isNull);
+    expect(pausedBaked!.debugDisposed, isTrue);
+
+    // PC 再生中＋省電力 ON で焼き込み生成 → 省電力 OFF で破棄し 30Hz 動的更新へ復帰する。
+    await tester.pumpWidget(_app(paused: false, lowPower: true));
+    await tester.pump();
+    final playingBaked = _painter(tester).bakedFrame;
+    expect(playingBaked, isNotNull);
+
+    await tester.pumpWidget(_app(paused: false, lowPower: false));
+    await tester.pump();
+    expect(_painter(tester).bakedFrame, isNull);
+    expect(playingBaked!.debugDisposed, isTrue);
+    expect(await _countFrames(tester, 60), greaterThan(20));
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+  testWidgets(
+    'A1: shouldRepaint は bakedFrame / previousBakedFrame / bakedMix / preferStaticBake の変化を検知する',
+    (tester) async {
+      await tester.pumpWidget(_app());
+      await _loadShader(tester);
+      await _settle(tester);
+      final base = _painter(tester);
+      final imgA = await tester.runAsync(
+        () => createTestImage(width: 8, height: 8),
+      );
+      final imgB = await tester.runAsync(
+        () => createTestImage(width: 8, height: 8),
+      );
+      addTearDown(() {
+        imgA?.dispose();
+        imgB?.dispose();
+      });
+
+      AmbientShaderPainter make({
+        dynamic baked,
+        dynamic prevBaked,
+        double bakedMix = 1.0,
+        bool preferStaticBake = false,
+      }) {
+        return AmbientShaderPainter(
+          shader: base.shader,
+          timeNotifier: base.timeNotifier,
+          palette: base.palette,
+          dummyTexture: base.dummyTexture,
+          previousTexture: base.previousTexture,
+          artworkTexture: base.artworkTexture,
+          textureMix: base.textureMix,
+          textureWeight: base.textureWeight,
+          introAlpha: base.introAlpha,
+          lowPowerMode: base.lowPowerMode,
+          bakedFrame: baked,
+          previousBakedFrame: prevBaked,
+          bakedMix: bakedMix,
+          preferStaticBake: preferStaticBake,
+        );
+      }
+
+      final p0 = make(baked: imgA);
+      expect(make(baked: imgA).shouldRepaint(p0), isFalse);
+      expect(make(baked: imgB).shouldRepaint(p0), isTrue);
+      expect(make(baked: imgA, prevBaked: imgB).shouldRepaint(p0), isTrue);
+      expect(make(baked: imgA, bakedMix: 0.5).shouldRepaint(p0), isTrue);
+      expect(
+        make(baked: imgA, preferStaticBake: true).shouldRepaint(p0),
+        isTrue,
+      );
+    },
+  );
 }

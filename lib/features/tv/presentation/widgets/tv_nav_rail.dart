@@ -9,7 +9,6 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../player/presentation/providers/playback_owner_provider.dart';
 import '../../../player/presentation/providers/player_overlay_provider.dart';
 import '../../../player/presentation/providers/player_providers.dart';
-import '../../../settings/presentation/providers/thermal_power_provider.dart';
 import '../../../settings/presentation/widgets/app_icon_badge.dart';
 import '../../../settings/presentation/widgets/kotone_wordmark.dart';
 import '../../../station/presentation/controllers/station_controller.dart';
@@ -181,7 +180,6 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
     final surface = context.kotoneTheme;
     final l10n = context.l10n;
     final expanded = ref.watch(tvNavRailExpandedProvider);
-    final lowPower = ref.watch(effectiveLowPowerProvider);
     final authState = ref.watch(authControllerProvider);
     final hasSong = ref.watch(
       playerControllerProvider.select((s) => s.currentTrack != null),
@@ -227,7 +225,7 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
         policy: WidgetOrderTraversalPolicy(),
         child: AnimatedContainer(
           key: const Key('tv_nav_rail'),
-          duration: lowPower ? Duration.zero : AppMotion.fast,
+          duration: Duration.zero,
           curve: AppMotion.standard,
           width: totalWidth,
           decoration: BoxDecoration(
@@ -238,15 +236,6 @@ class _TvNavRailState extends ConsumerState<TvNavRail> {
                 width: 1,
               ),
             ),
-            boxShadow: expanded && !lowPower
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.45),
-                      blurRadius: 24,
-                      spreadRadius: 2,
-                    ),
-                  ]
-                : null,
           ),
           padding: EdgeInsetsDirectional.only(
             start: startOverscan + (expanded ? 12 : 8),

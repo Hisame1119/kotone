@@ -785,6 +785,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
       lyricsVisible: lyricsVisible,
       fullPlayerVisible: isVisible,
       lowPowerMode: _effectiveLowPower,
+      isTvMode: ref.read(isTvModeProvider),
     );
     final tickInterval =
         ambientActive && posInterval > AmbientBackgroundWidget.frameInterval
@@ -2224,6 +2225,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                                                 track.artworkUrl,
                                           ),
                                       lowPowerMode: _effectiveLowPower,
+                                      preferStaticBake: isTvMode,
                                       paused:
                                           widget.hideActiveArtwork ||
                                           drawerFull ||
@@ -4435,6 +4437,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
     final showPlaylistButton =
         canEditYtmPlaylists(ref) && track.videoId.isNotEmpty;
     final lowPowerMode = ref.watch(effectiveLowPowerProvider);
+    final isTvMode = ref.watch(isTvModeProvider);
     // 右側ボタン群（ダウンロード／プレイリストに追加／高評価、各 kMinTapTarget）の合計幅。
     // 中央揃えでは左に同じ幅の釣り合い余白を置き、タイトルを中央に保つ。
     // プレイリスト追加が出ない条件では余白もその分狭め、位置関係を保つ。
@@ -4474,7 +4477,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
                       key: const Key('player_track_title'),
                       text: track.title,
                       textAlign: centered ? TextAlign.center : TextAlign.start,
-                      lowPowerMode: lowPowerMode,
+                      lowPowerMode: lowPowerMode || isTvMode,
                       paused: playerState.status == PlayerPlaybackStatus.paused,
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(
@@ -5286,6 +5289,7 @@ class _FullScreenPlayerScreenState extends ConsumerState<FullScreenPlayerScreen>
               showTranslation: settings.showTranslation,
               showTransliteration: settings.showTransliteration,
               lowPowerMode: _effectiveLowPower,
+              simplifiedRendering: isTvMode,
               fontScale: effectiveFontScale,
               mainFontWeight: settings.fontWeight.mainWeight,
               bgFontWeight: settings.fontWeight.backgroundWeight,

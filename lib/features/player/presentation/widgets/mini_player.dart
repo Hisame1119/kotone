@@ -186,6 +186,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
             borderRadius: BorderRadius.circular(999),
             lowPowerMode: lowPowerMode,
             enableBlur: widget.enableBlur,
+            boxShadow: isTvMode ? const [] : null,
             child: Stack(
               children: [
                 Center(
