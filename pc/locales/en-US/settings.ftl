@@ -672,5 +672,8 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+settings-discord-invite = Join our Discord
+settings-discord-invite-desc = Support, feedback, and community chat
+settings-link-open-failed = Could not open the link
 settings-about-privacy = Privacy
 settings-about-privacy-desc = What is sent where, and what stays on this PC (PRIVACY.md)

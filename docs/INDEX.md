@@ -4,6 +4,7 @@
 
 | パス | 作成日 | タイトル | 概要 |
 | --- | --- | --- | --- |
+| [reports/report-Discord招待リンクPC-20270101111900.md](reports/report-Discord招待リンクPC-20270101111900.md) | 2027-01-01 | Discord 招待リンク（PC）実施報告 | #474。About に参加ピル、検証器と opener、ftl ja/en。cargo test 合格、Windows 実画面確認残件のため要確認 |
 | [reports/report-Discord招待リンクFlutter-20270101110800.md](reports/report-Discord招待リンクFlutter-20270101110800.md) | 2027-01-01 | Discord 招待リンク（Flutter）実施報告 | #474。About に Discord アイコン＋参加ラベル行、検証器で空・不正時は非表示、失敗時メッセージ、18 ロケール。ai-verify 全通過、実機確認残件のため要確認 |
 | [plans/plan-基本計画-Discord招待リンク-20270101110000.md](plans/plan-基本計画-Discord招待リンク-20270101110000.md) | 2027-01-01 | Discord 招待リンク 基本計画 | #474。Flutter/PC/サイト別 PR、共通検証器、完了は main マージ |
 | [reports/report-Web版アプリ導入案内とログイン撤去-20270101001700.md](reports/report-Web版アプリ導入案内とログイン撤去-20270101001700.md) | 2027-01-01 | Web 版のログイン撤去・アプリ導入案内ウィンドウとダウンロード導線の追加 実施報告 | #460。Web 版の Cookie ログイン撤去・自動ログアウト（認証情報・キャッシュ・ローカルいいね削除）、全アカウント必須操作の案内ウィンドウ統一、ホーム／プレイヤー／ライブラリのダウンロード導線、プロキシ 6 種縮小、18 言語・文書更新を実装。`ai-verify.ps1`・Node 19/19 全通過、デスクトップ／スマホブラウザ手動確認残件のため要確認 |
