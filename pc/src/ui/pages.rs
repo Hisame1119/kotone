@@ -6444,6 +6444,18 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
                 crate::downloads::open_dir(&crate::data_dir());
             }
         });
+        if let Some(invite_url) = crate::discord_invite::discord_invite_url() {
+            divider(ui);
+            let mut open_invite = false;
+            setting_row(ui, "Discord", Some(tr!("settings-discord-invite-desc")), |ui| {
+                if pill(ui, tr!("settings-discord-invite"), Some(icon::USERS), false).clicked() {
+                    open_invite = true;
+                }
+            });
+            if open_invite && crate::discord_invite::open_discord_invite(invite_url).is_err() {
+                app.toast(tr!("settings-link-open-failed"));
+            }
+        }
         divider(ui);
         setting_row(ui, tr!("settings-about-privacy"), Some(tr!("settings-about-privacy-desc")), |ui| {
             if pill(ui, tr!("settings-open"), Some(icon::LINK), false).clicked() {

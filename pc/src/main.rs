@@ -25,6 +25,7 @@ mod canvas;
 mod deeplink;
 mod destination;
 mod discord;
+mod discord_invite;
 mod ios_presence;
 #[cfg(target_os = "macos")]
 mod dock_icon;
