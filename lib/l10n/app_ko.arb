@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone은 MIT License로 개발되는 오픈 소스 클라이언트예요.",
   "settingsLicenseEjs": "고음질 스트림의 서명 해독에는 yt-dlp/ejs의 EJS 솔버(Unlicense)를 사용해요. 동봉 라이브러리는 meriyah(ISC License)와 astring(MIT License)이에요.",
   "settingsOpenUnison": "Unison 열기",
+  "settingsDiscordInvite": "Discord 커뮤니티에 참여",
+  "msgLinkOpenFailed": "링크를 열 수 없었습니다",
   "settingsCopyDiagnosticsTitle": "진단 로그 복사",
   "settingsCopyDiagnosticsSubtitle": "최근 재생 및 자동 재생 로그를 클립보드에 복사해요",
   "settingsCopyDiagnosticsDone": "진단 로그를 복사했어요",

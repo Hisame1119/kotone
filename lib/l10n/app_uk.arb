@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone — клієнт із відкритим вихідним кодом, розроблений за ліцензією MIT.",
   "settingsLicenseEjs": "Для обчислення підписів потоку високої якості використовуються yt-dlp/ejs (Unlicense) з meriyah (ISC) та astring (MIT).",
   "settingsOpenUnison": "Відкрити Unison",
+  "settingsDiscordInvite": "Приєднуйтесь до нашого Discord",
+  "msgLinkOpenFailed": "Не вдалося відкрити посилання",
   "settingsCopyDiagnosticsTitle": "Скопіювати журнал діагностики",
   "settingsCopyDiagnosticsSubtitle": "Скопіювати нещодавні журнали відтворення та автовідтворення в буфер обміну",
   "settingsCopyDiagnosticsDone": "Журнал діагностики скопійовано",

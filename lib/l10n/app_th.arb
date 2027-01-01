@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone เป็นไคลเอนต์โอเพนซอร์สที่พัฒนาภายใต้ MIT License",
   "settingsLicenseEjs": "การถอดรหัสลายเซ็นสตรีมคุณภาพสูงใช้ yt-dlp/ejs (Unlicense) ร่วมกับ meriyah (ISC) และ astring (MIT)",
   "settingsOpenUnison": "เปิด Unison",
+  "settingsDiscordInvite": "เข้าร่วม Discord ของเรา",
+  "msgLinkOpenFailed": "เปิดลิงก์ไม่ได้",
   "settingsCopyDiagnosticsTitle": "คัดลอกบันทึกการวินิจฉัย",
   "settingsCopyDiagnosticsSubtitle": "คัดลอกบันทึกการเล่นและการเล่นอัตโนมัติล่าสุดไปยังคลิปบอร์ด",
   "settingsCopyDiagnosticsDone": "คัดลอกบันทึกการวินิจฉัยแล้ว",

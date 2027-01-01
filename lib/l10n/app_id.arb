@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone adalah klien sumber terbuka yang dikembangkan berdasarkan MIT License.",
   "settingsLicenseEjs": "Pemecahan tanda tangan streaming kualitas tinggi menggunakan yt-dlp/ejs (Unlicense) dengan meriyah (ISC) dan astring (MIT).",
   "settingsOpenUnison": "Buka Unison",
+  "settingsDiscordInvite": "Gabung Discord kami",
+  "msgLinkOpenFailed": "Tidak dapat membuka tautan",
   "settingsCopyDiagnosticsTitle": "Salin log diagnostik",
   "settingsCopyDiagnosticsSubtitle": "Menyalin log pemutaran dan putar otomatis terbaru ke papan klip",
   "settingsCopyDiagnosticsDone": "Log diagnostik telah disalin",

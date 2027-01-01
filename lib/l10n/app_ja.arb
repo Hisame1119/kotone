@@ -292,6 +292,14 @@
   "settingsLicenseMit": "Kotone は MIT License の下で開発されているオープンソース・クライアントです。",
   "settingsLicenseEjs": "高音質再生の署名解読には yt-dlp/ejs の EJS ソルバー（Unlicense）を使用します。同梱ライブラリは meriyah（ISC License）および astring（MIT License）です。",
   "settingsOpenUnison": "Unison を開く",
+  "settingsDiscordInvite": "Discordコミュニティに参加",
+  "@settingsDiscordInvite": {
+    "description": "About page row linking to the Discord community invite (verb phrase)"
+  },
+  "msgLinkOpenFailed": "リンクを開けませんでした",
+  "@msgLinkOpenFailed": {
+    "description": "Transient message when an external link could not be opened (sentence)"
+  },
   "settingsCopyDiagnosticsTitle": "診断ログをコピー",
   "settingsCopyDiagnosticsSubtitle": "直近の再生・自動再生ログをクリップボードへコピーします",
   "settingsCopyDiagnosticsDone": "診断ログをコピーしました",

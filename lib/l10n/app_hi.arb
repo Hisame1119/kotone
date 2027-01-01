@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone MIT License के तहत विकसित एक ओपन-सोर्स क्लाइंट है।",
   "settingsLicenseEjs": "उच्च गुणवत्ता स्ट्रीम का सिग्नेचर सुलझाने के लिए meriyah (ISC) और astring (MIT) के साथ yt-dlp/ejs (Unlicense) का इस्तेमाल होता है।",
   "settingsOpenUnison": "Unison खोलें",
+  "settingsDiscordInvite": "हमारे Discord से जुड़ें",
+  "msgLinkOpenFailed": "लिंक नहीं खुल सका",
   "settingsCopyDiagnosticsTitle": "डायग्नोस्टिक लॉग कॉपी करें",
   "settingsCopyDiagnosticsSubtitle": "हाल के प्लेबैक और ऑटोप्ले लॉग क्लिपबोर्ड पर कॉपी होते हैं",
   "settingsCopyDiagnosticsDone": "डायग्नोस्टिक लॉग कॉपी किया गया",
