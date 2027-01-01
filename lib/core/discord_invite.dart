@@ -35,5 +35,7 @@ Uri? validDiscordInviteUri([String raw = discordInviteUrl]) {
   } else {
     return null;
   }
+  final code = segments.last;
+  if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(code)) return null;
   return uri;
 }
