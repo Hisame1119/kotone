@@ -117,6 +117,7 @@ mod tests {
             "https://discord.com/abc123",
             "https://discord.com/invite/",
             "https://discord.gg/a/b",
+            "https://discord.gg/abc&calc",
             "https://user@discord.gg/abc123",
             "https://discord.gg:8443/abc123",
             "https://discord.gg/abc123?x=1",
