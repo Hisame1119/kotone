@@ -34,6 +34,10 @@ pub fn valid_discord_invite_url(raw: &str) -> Option<&str> {
         }
         _ => false,
     };
+    let code = segments[segments.len() - 1];
+    let valid = valid
+        && !code.is_empty()
+        && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     valid.then_some(trimmed)
 }
 
