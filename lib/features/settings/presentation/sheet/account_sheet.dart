@@ -17,6 +17,7 @@ import '../../../../app/ui_motion.dart';
 import '../../../../app/web_app_install_prompt.dart';
 import '../../../../core/diagnostics/device_log.dart';
 import '../../../../core/app_message.dart';
+import '../../../../core/discord_invite.dart';
 import '../../../../core/network/network_status.dart';
 import '../../../../core/platform/web_runtime.dart';
 import '../../../../l10n/app_l10n.dart';
@@ -2942,7 +2943,16 @@ class AboutSettingsPage extends StatelessWidget {
   const AboutSettingsPage({
     super.key,
     this.showFeedbackInternalSettings = feedbackFormEnabled,
+    this.discordInviteUrlOverride,
+    this.discordInviteLauncher,
   });
+
+  /// Test seam for the Discord invite URL. Defaults to [discordInviteUrl];
+  /// an empty or malformed value hides the row.
+  final String? discordInviteUrlOverride;
+
+  /// Test seam for opening the Discord invite link.
+  final Future<bool> Function(Uri uri)? discordInviteLauncher;
 
   /// 検証用トークンの内部設定を出すか。フォームの機能フラグが
   /// 有効なビルドだけで出し、通常の配布ビルドには出さない。
@@ -2982,6 +2992,29 @@ class AboutSettingsPage extends StatelessWidget {
         if (!isWebRuntime) const _UpdateChannelSettings(),
         if (!isWebRuntime) const _TvCheckUpdateSettings(),
         if (showFeedbackInternalSettings) const _FeedbackInternalSettings(),
+        if (validDiscordInviteUri(discordInviteUrlOverride ?? discordInviteUrl)
+            case final inviteUri?)
+          SettingsGroup(
+            children: [
+              SettingsTile(
+                key: const Key('settings_discord_invite_tile'),
+                leadingIcon: Icons.discord,
+                title: l10n.settingsDiscordInvite,
+                trailing: Icon(
+                  Icons.open_in_new_rounded,
+                  size: 18,
+                  color: context.kotoneTheme.fg(0.45),
+                ),
+                onTap: () => unawaited(
+                  _openDiscordInvite(
+                    context,
+                    inviteUri,
+                    launcher: discordInviteLauncher,
+                  ),
+                ),
+              ),
+            ],
+          ),
         SettingsGroup(
           children: [
             SettingsTile(
@@ -3227,6 +3260,29 @@ Future<void> _openExternal(String url) async {
   final uri = Uri.tryParse(url);
   if (uri != null) {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// Opens the Discord invite externally; a failure is reported, never silent.
+Future<void> _openDiscordInvite(
+  BuildContext context,
+  Uri uri, {
+  Future<bool> Function(Uri uri)? launcher,
+}) async {
+  var opened = false;
+  try {
+    opened =
+        await (launcher?.call(uri) ??
+            launchUrl(uri, mode: LaunchMode.externalApplication));
+  } catch (_) {
+    opened = false;
+  }
+  if (!opened && context.mounted) {
+    showAppMessage(
+      context,
+      context.l10n.msgLinkOpenFailed,
+      severity: AppMessageSeverity.error,
+    );
   }
 }
 

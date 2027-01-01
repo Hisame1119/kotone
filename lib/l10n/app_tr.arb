@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone, MIT License altında geliştirilen açık kaynaklı bir istemcidir.",
   "settingsLicenseEjs": "Yüksek kaliteli akış imzası çözümü, meriyah (ISC) ve astring (MIT) ile birlikte yt-dlp/ejs (Unlicense) kullanır.",
   "settingsOpenUnison": "Unison’ı aç",
+  "settingsDiscordInvite": "Discord'umuza katıl",
+  "msgLinkOpenFailed": "Bağlantı açılamadı",
   "settingsCopyDiagnosticsTitle": "Tanılama günlüğünü kopyala",
   "settingsCopyDiagnosticsSubtitle": "Yakın zamandaki çalma ve otomatik çalma günlüklerini panoya kopyalar",
   "settingsCopyDiagnosticsDone": "Tanılama günlüğü kopyalandı",

@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone là ứng dụng khách mã nguồn mở được phát triển theo MIT License.",
   "settingsLicenseEjs": "Việc giải mã chữ ký luồng chất lượng cao sử dụng yt-dlp/ejs (Unlicense) cùng với meriyah (ISC) và astring (MIT).",
   "settingsOpenUnison": "Mở Unison",
+  "settingsDiscordInvite": "Tham gia Discord của chúng tôi",
+  "msgLinkOpenFailed": "Không thể mở liên kết",
   "settingsCopyDiagnosticsTitle": "Sao chép nhật ký chẩn đoán",
   "settingsCopyDiagnosticsSubtitle": "Sao chép nhật ký phát và tự động phát gần đây vào bảng nhớ tạm",
   "settingsCopyDiagnosticsDone": "Đã sao chép nhật ký chẩn đoán",

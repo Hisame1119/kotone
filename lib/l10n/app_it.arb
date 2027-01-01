@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone è un client open source sviluppato con la MIT License.",
   "settingsLicenseEjs": "La risoluzione delle firme per la riproduzione ad alta qualità usa yt-dlp/ejs (Unlicense), con meriyah (ISC) e astring (MIT).",
   "settingsOpenUnison": "Apri Unison",
+  "settingsDiscordInvite": "Unisciti al nostro Discord",
+  "msgLinkOpenFailed": "Impossibile aprire il link",
   "settingsCopyDiagnosticsTitle": "Copia registro diagnostico",
   "settingsCopyDiagnosticsSubtitle": "Copia negli appunti i registri recenti di riproduzione e riproduzione automatica",
   "settingsCopyDiagnosticsDone": "Registro diagnostico copiato",

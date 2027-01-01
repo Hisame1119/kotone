@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone عميل مفتوح المصدر طُوّر بموجب ترخيص MIT.",
   "settingsLicenseEjs": "يستخدم حلّ توقيع البث عالي الجودة yt-dlp/ejs (Unlicense) مع meriyah (ISC) وastring (MIT).",
   "settingsOpenUnison": "فتح Unison",
+  "settingsDiscordInvite": "انضم إلى مجتمع Discord",
+  "msgLinkOpenFailed": "تعذر فتح الرابط",
   "settingsCopyDiagnosticsTitle": "نسخ سجل التشخيص",
   "settingsCopyDiagnosticsSubtitle": "نسخ سجلات التشغيل والتشغيل التلقائي الأخيرة إلى الحافظة",
   "settingsCopyDiagnosticsDone": "تم نسخ سجل التشخيص",

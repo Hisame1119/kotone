@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone 是在 MIT License 下開發的開源用戶端。",
   "settingsLicenseEjs": "高音質串流的簽名解析使用 yt-dlp/ejs 的 EJS 解析器（Unlicense）。隨附程式庫為 meriyah（ISC License）和 astring（MIT License）。",
   "settingsOpenUnison": "開啟 Unison",
+  "settingsDiscordInvite": "加入 Discord 社群",
+  "msgLinkOpenFailed": "無法開啟連結",
   "settingsCopyDiagnosticsTitle": "複製診斷記錄",
   "settingsCopyDiagnosticsSubtitle": "將最近的播放和自動播放記錄複製到剪貼簿",
   "settingsCopyDiagnosticsDone": "已複製診斷記錄",

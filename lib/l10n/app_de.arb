@@ -189,6 +189,8 @@
   "settingsLicenseMit": "Kotone ist ein Open-Source-Client, der unter der MIT License entwickelt wird.",
   "settingsLicenseEjs": "Zum Lösen der Signaturen für Streams in hoher Qualität wird yt-dlp/ejs (Unlicense) mit meriyah (ISC) und astring (MIT) verwendet.",
   "settingsOpenUnison": "Unison öffnen",
+  "settingsDiscordInvite": "Tritt unserem Discord bei",
+  "msgLinkOpenFailed": "Der Link konnte nicht geöffnet werden",
   "settingsCopyDiagnosticsTitle": "Diagnoseprotokoll kopieren",
   "settingsCopyDiagnosticsSubtitle": "Aktuelle Protokolle zur Wiedergabe und automatischen Wiedergabe in die Zwischenablage kopieren",
   "settingsCopyDiagnosticsDone": "Diagnoseprotokoll kopiert",
